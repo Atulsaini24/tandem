@@ -1,9 +1,13 @@
-# Render Blueprint: one free web service (sync server + web app).
-# DATABASE_URL (your free Neon Postgres) is entered in Render's dashboard, never committed.
+# Render Blueprint: one free web service (sync server + web app), in Singapore so it's
+# close to users in India and South-East Asia (Render can't move a service's region, so
+# this is a new service; the old Oregon one, "tandem", can be deleted afterwards).
+# DATABASE_URL (a free Neon Postgres, also in Singapore / AWS ap-southeast-1) is entered
+# in Render's dashboard, never committed.
 services:
   - type: web
-    name: tandem
+    name: tandem-sg
     runtime: docker
+    region: singapore
     plan: free
     healthCheckPath: /health
     autoDeploy: true
