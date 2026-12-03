@@ -147,6 +147,7 @@ Without `DATABASE_URL` the server keeps documents in memory. Configuration: see
 
 ```bash
 pnpm check          # lint + typecheck + all tests (Postgres/Redis tests run if the env vars are set)
+pnpm build && pnpm e2e   # browser tests (Playwright) on the production build; PW_CHANNEL=chrome uses your Chrome
 pnpm build
 ```
 

@@ -797,3 +797,13 @@ not from whoever connects first, so a restart, an evicted room or another instan
 let a keyless client in. Limits: a leaked link can't be revoked (make a new board), and
 each device keeps its own decrypted copy for offline use.
 
+## D093 — Browser tests drive the deployed shape of the app
+Playwright runs real browsers against the production build, served the way it's deployed:
+one Node process serving the web app and sync on one origin. The tests cover what unit tests
+can't see: two people editing one board through the UI, edits made with the app's offline
+switch merging on reconnect, a board replayed from the server, and a private board that
+opens with its key and refuses a link without it. They read state through the editor's
+debug hook rather than pixels, so they don't break on visual changes. CI runs them with
+Postgres and Redis jobs alongside. Writing them caught a real bug: placing a note or text
+with the mouse closed its text box at once, because the same press moved focus to the canvas.
+

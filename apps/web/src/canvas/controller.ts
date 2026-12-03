@@ -258,6 +258,9 @@ export class Controller {
       return;
     }
 
+    // A note, text or comment opens its text box for typing right away: keep this press
+    // from then moving focus to the canvas, which would close that box again.
+    if (ui.tool === "note" || ui.tool === "text" || ui.tool === "comment") e.preventDefault();
     switch (ui.tool) {
       case "note":
         this.#editor.createNote(world);
