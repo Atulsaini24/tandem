@@ -63,23 +63,30 @@ function DesignTab({ editor }: { editor: Editor }) {
   useEffect(() => setText(one?.label ?? ""), [one?.id, one?.label]);
 
   if (selected.length === 0) {
+    const touch = window.matchMedia("(pointer: coarse)").matches;
     return (
       <div className="p-4">
         <div className="rounded-2xl border border-dashed border-line p-4 text-center">
           <Icon name="select" className="mx-auto h-6 w-6 text-muted" />
           <p className="mt-2 text-[13px] font-semibold text-ink">Nothing selected</p>
-          <p className="mt-1 text-[12px] leading-relaxed text-muted">Click a shape to edit its color, size, text and more. Drag on empty space to select several.</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-muted">{touch ? "Tap a shape to edit its color, size, text and more." : "Click a shape to edit its color, size, text and more. Drag on empty space to select several."}</p>
         </div>
         <div className="mt-4 space-y-2 text-[12px] text-muted">
-          <p className="font-bold uppercase tracking-[0.12em] text-[10px]">Shortcuts</p>
-          {[
+          <p className="font-bold uppercase tracking-[0.12em] text-[10px]">{touch ? "Gestures" : "Shortcuts"}</p>
+          {(touch ? [
+            ["Drag", "Move around (on empty space)"],
+            ["Pinch", "Zoom"],
+            ["Tap", "Select a shape"],
+            ["Double-tap", "Edit its text"],
+            ["Hold", "Shape menu"],
+          ] : [
             ["N", "Sticky note"],
             ["A", "Connector"],
             ["F", "Frame (a page)"],
             ["/", "Cursor chat"],
             [`${MOD}K`, "Every command"],
             ["Right-click", "Radial menu"],
-          ].map(([k, v]) => (
+          ]).map(([k, v]) => (
             <div key={k} className="flex items-center justify-between">
               <span>{v}</span>
               <kbd className="rounded-md border border-line bg-field px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">{k}</kbd>

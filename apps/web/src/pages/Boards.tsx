@@ -139,9 +139,10 @@ export default function Boards() {
             whileTap={{ scale: 0.97 }}
             onClick={() => openNew(undefined, true)}
             title="Create an end-to-end encrypted board (key stays in the URL hash)"
-            className="hidden h-10 items-center gap-1.5 rounded-xl border border-line bg-paper px-3.5 text-[13px] font-bold text-ink hover:bg-hover sm:flex"
+            aria-label="Private E2EE board"
+            className="flex h-10 items-center gap-1.5 rounded-xl border border-line bg-paper px-3 text-[13px] font-bold text-ink hover:bg-hover sm:px-3.5"
           >
-            🔒 Private E2EE
+            🔒<span className="hidden sm:inline"> Private E2EE</span>
           </motion.button>
           <motion.button
             type="button"

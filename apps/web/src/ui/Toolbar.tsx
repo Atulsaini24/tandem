@@ -4,6 +4,7 @@ import { REACTIONS } from "../canvas/controller";
 import type { Editor } from "../canvas/editor";
 import { useUiStore, type Tool } from "../state/ui-store";
 import { Icon, IconButton, MOD, panel, spring, type IconName } from "./kit";
+import { usePhone } from "./usePhone";
 
 const TOOLS: ReadonlyArray<{ id: Tool; label: string; key: string; icon: IconName; edits: boolean }> = [
   { id: "select", label: "Select", key: "V", icon: "select", edits: false },
@@ -77,6 +78,98 @@ function Reactions({ editor }: { editor: Editor | null }) {
   );
 }
 
+/** On a phone the dock shows these; the rest live in the More sheet. */
+const PHONE_MAIN: ReadonlySet<Tool> = new Set<Tool>(["select", "hand", "note", "pen", "text"]);
+
+/**
+ * The phone dock: one row that fits a phone (main tools, undo, redo, More). More opens a
+ * sheet with every other tool and action, with labels, since there's no hover on touch.
+ */
+function PhoneDock({ editor, locked }: { editor: Editor | null; locked: boolean }) {
+  const [more, setMore] = useState(false);
+  const tool = useUiStore((s) => s.tool);
+  const canUndo = useUiStore((s) => s.canUndo);
+  const canRedo = useUiStore((s) => s.canRedo);
+  const online = useUiStore((s) => s.sync.status === "online");
+  const extra = TOOLS.find((t) => t.id === tool && !PHONE_MAIN.has(t.id));
+  const pick = (run: () => void): void => {
+    setMore(false);
+    run();
+  };
+  const actions: ReadonlyArray<{ label: string; icon?: IconName; emoji?: string; disabled?: boolean; run: () => void }> = [
+    { label: "Rituals", icon: "star", disabled: !editor, run: () => useUiStore.getState().setRitualsOpen(true) },
+    { label: "Voice", emoji: "🎙️", disabled: !editor || locked, run: () => useUiStore.getState().setVoice({ mode: "command", heard: "" }) },
+    { label: "History", icon: "history", disabled: !editor || !online, run: () => editor?.openHistory() },
+    { label: "Commands", icon: "command", disabled: !editor, run: () => useUiStore.getState().setPaletteOpen(true) },
+  ];
+  return (
+    <div className="pointer-events-auto relative w-full max-w-md">
+      <AnimatePresence>
+        {more && (
+          <motion.div
+            key="more"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12, pointerEvents: "none" }}
+            transition={spring}
+            className={`absolute inset-x-0 bottom-[60px] p-3 ${panel}`}
+          >
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-muted">Shapes &amp; tools</p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {TOOLS.filter((t) => !PHONE_MAIN.has(t.id)).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  disabled={t.edits && locked}
+                  aria-label={t.label}
+                  onClick={() => pick(() => useUiStore.getState().setTool(t.id))}
+                  className={`flex h-14 flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-semibold disabled:opacity-30 ${tool === t.id ? "bg-ink text-paper" : "bg-field text-ink"}`}
+                >
+                  <Icon name={t.icon} />
+                  {t.label.split(" —")[0]}
+                </button>
+              ))}
+            </div>
+            <p className="mb-2 mt-3 text-[11px] font-bold uppercase tracking-wider text-muted">React</p>
+            <div className="flex justify-between">
+              {REACTIONS.map((emoji) => (
+                <button key={emoji} type="button" onClick={() => pick(() => editor?.react(emoji))} className="grid h-11 w-11 place-items-center rounded-xl text-[22px] active:bg-hover">
+                  {emoji}
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 grid grid-cols-4 gap-1.5">
+              {actions.map((a) => (
+                <button key={a.label} type="button" disabled={a.disabled} onClick={() => pick(a.run)} className="flex h-14 flex-col items-center justify-center gap-1 rounded-xl bg-field text-[11px] font-semibold text-ink disabled:opacity-30">
+                  {a.icon ? <Icon name={a.icon} /> : <span className="text-[17px] leading-none">{a.emoji}</span>}
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <div data-tour="dock" className={`flex items-center justify-between p-1.5 ${panel}`}>
+        {TOOLS.filter((t) => PHONE_MAIN.has(t.id)).map((t) => (
+          <ToolButton key={t.id} tool={t} disabled={t.edits && locked} />
+        ))}
+        <span className="h-6 w-px shrink-0 bg-line" />
+        <IconButton icon="undo" title="Undo" disabled={!editor || !canUndo || locked} onClick={() => editor?.undo()} />
+        <IconButton icon="redo" title="Redo" disabled={!editor || !canRedo || locked} onClick={() => editor?.redo()} />
+        <button
+          type="button"
+          aria-label={more ? "Close more tools" : "More tools"}
+          aria-expanded={more}
+          onClick={() => setMore(!more)}
+          className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${more || extra ? "bg-ink text-paper" : "text-ink"}`}
+        >
+          <Icon name={more ? "close" : extra ? extra.icon : "more"} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** The bottom dock: tools, undo/redo, reactions, AI and history. */
 export function Toolbar({ editor }: { editor: Editor | null }) {
   const canUndo = useUiStore((s) => s.canUndo);
@@ -89,6 +182,7 @@ export function Toolbar({ editor }: { editor: Editor | null }) {
   const voting = useUiStore((s) => s.voting);
   const voiceMode = useUiStore((s) => s.voice.mode);
   const locked = historyOpen || viewOnly;
+  const phone = usePhone();
   return (
     <AnimatePresence>
       {!historyOpen && voting && (
@@ -120,6 +214,7 @@ export function Toolbar({ editor }: { editor: Editor | null }) {
           transition={{ ...spring, delay: 0.05 }}
           className="pointer-events-none absolute inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] flex justify-center px-2 sm:bottom-4 sm:px-4"
         >
+          {phone ? <PhoneDock editor={editor} locked={locked} /> : (
           <div data-tour="dock" className={`scroll-quiet pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto p-1.5 [&>*]:shrink-0 ${panel}`}>
             {TOOLS.map((tool) => (
               <ToolButton key={tool.id} tool={tool} disabled={tool.edits && locked} />
@@ -166,6 +261,7 @@ export function Toolbar({ editor }: { editor: Editor | null }) {
             <IconButton icon="history" title={online ? "Time travel: browse and restore versions" : "History needs a connection"} disabled={!editor || !online} onClick={() => editor?.openHistory()} />
             <IconButton icon="command" title={`Command palette (${MOD}K)`} disabled={!editor} onClick={() => useUiStore.getState().setPaletteOpen(true)} />
           </div>
+          )}
         </motion.div>
       )}
     </AnimatePresence>

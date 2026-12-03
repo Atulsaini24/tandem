@@ -62,3 +62,26 @@ describe("Scene", () => {
     expect(scene.ordered().map((s) => s.id)).toEqual(["b"]);
   });
 });
+
+describe("Scene glide (smooth remote moves)", () => {
+  const patch = (upserts: ShapeView[], remote: boolean, seq = 1) => ({ type: "patch" as const, seq, upserts, removes: [], engineMs: 0, remote });
+
+  it("marks shapes someone else moved, so the renderer glides them", () => {
+    const scene = new Scene();
+    scene.applyPatch(patch([shape("a", 0)], false));
+    scene.applyPatch(patch([shape("a", 40)], true, 2));
+    expect([...scene.glide]).toEqual(["a"]);
+  });
+
+  it("doesn't glide my own edits, new shapes, or a board loading", () => {
+    const scene = new Scene();
+    scene.applyPatch(patch([shape("a", 0)], true)); // new to me: appears, no glide
+    expect(scene.glide.size).toBe(0);
+    scene.applyPatch(patch([shape("a", 10)], false, 2)); // my own edit
+    expect(scene.glide.size).toBe(0);
+    const big = Array.from({ length: 300 }, (_, i) => shape(`s${i}`, i));
+    const fresh = new Scene();
+    fresh.applyPatch(patch(big, true));
+    expect(fresh.glide.size).toBe(0);
+  });
+});

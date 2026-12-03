@@ -1,6 +1,7 @@
 import type { Presence } from "@canvas/sync";
 import { useUiStore } from "../state/ui-store";
 import type { Editor } from "./editor";
+import { DEFAULT_ICE } from "./p2p-sync";
 
 /**
  * Video calls on the board: everyone in the call connects to everyone else (a mesh, fine
@@ -12,8 +13,8 @@ import type { Editor } from "./editor";
  * when two people both have the flag, the one with the smaller client id makes the offer
  * (only one side offers, so the two can't collide).
  *
- * Same network works out of the box. Across the internet, set VITE_ICE_SERVERS to a JSON
- * list of STUN/TURN servers; none are contacted by default.
+ * Uses public STUN by default (see p2p-sync.ts), so calls connect across most networks;
+ * set VITE_ICE_SERVERS to a JSON list of STUN/TURN servers for strict mobile networks.
  */
 export interface CallPeer {
   readonly id: string;
@@ -38,7 +39,7 @@ interface Link {
 
 function iceServers(): RTCIceServer[] {
   const raw = (import.meta.env as Record<string, string | undefined>).VITE_ICE_SERVERS;
-  if (!raw) return [];
+  if (!raw) return DEFAULT_ICE;
   try {
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed) ? (parsed as RTCIceServer[]) : [];
@@ -187,12 +188,24 @@ export class Call {
       peer.stream = e.streams[0] ?? new MediaStream([e.track]);
       this.#changed();
     };
+    const offerer = this.#me !== "" && this.#me < id;
+    let restarted = false;
     pc.onconnectionstatechange = () => {
       peer.state = pc.connectionState;
+      if (pc.connectionState === "failed" && !restarted && offerer) {
+        // Networks change (Wi-Fi to mobile data): try finding a new path once.
+        restarted = true;
+        peer.state = "connecting";
+        void (async () => {
+          await pc.setLocalDescription(await pc.createOffer({ iceRestart: true }));
+          if (pc.localDescription) this.#send(id, { t: "sdp", d: pc.localDescription.toJSON() });
+        })().catch((error: unknown) => console.warn("call: ice restart failed", error));
+      } else if (pc.connectionState === "failed") {
+        useUiStore.getState().setNotice(`Couldn't connect to ${name}: one of your networks blocks direct calls (a TURN server in VITE_ICE_SERVERS fixes that).`);
+      }
       if (pc.connectionState === "connected") this.#send(id, { t: "av", mic: this.#mic, cam: this.#cam && (this.#local?.getVideoTracks().length ?? 0) > 0 });
       this.#changed();
     };
-    const offerer = this.#me !== "" && this.#me < id;
     if (offerer) {
       for (const kind of ["audio", "video"] as const) {
         const track = this.#local?.getTracks().find((t) => t.kind === kind);

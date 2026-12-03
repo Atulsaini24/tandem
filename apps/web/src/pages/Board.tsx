@@ -32,24 +32,13 @@ import { TemplateGallery } from "../ui/TemplateGallery";
 import { TeamBar } from "../ui/TeamBar";
 import { Toolbar } from "../ui/Toolbar";
 import { TopBar } from "../ui/TopBar";
+import { isPhone, usePhone } from "../ui/usePhone";
 import { Tour } from "../ui/Tour";
 
 const HEADER = 56;
 const LEFT = 256;
 const RIGHT = 300;
 
-const isPhone = (): boolean => window.innerWidth < 768;
-
-/** Tracks whether we're on a phone-sized screen. */
-function usePhone(): boolean {
-  const [phone, setPhone] = useState(isPhone);
-  useEffect(() => {
-    const on = (): void => setPhone(isPhone());
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
-  return phone;
-}
 
 function readPanels(): { left: boolean; right: boolean } {
   // Phones start with the canvas clear; panels open as drawers on demand.

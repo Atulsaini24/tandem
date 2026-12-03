@@ -16,25 +16,8 @@ import type { Scene } from "./scene";
 import { CANVAS_THEMES, displayFill, inkColor, labelColor, type CanvasTheme } from "./theme";
 import { CHART_THEMES } from "./charts";
 import { designSvg } from "./export";
+import { GLIDE_MS, cullRectFor, easeOutCubic, gridAlpha, lerp, needsRecull, parsePath, poseOf, samePose, springPop, stepTween, type Pose, type Tween } from "./render-math";
 import { clampZoom, panBy, screenToWorld, stepZoom, worldToScreen, type Point, type Viewport } from "./viewport";
-
-/** Geometry a node is drawn with right now (it may be mid-animation). */
-interface Pose {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  rotation: number;
-  alpha: number;
-}
-
-interface Tween {
-  readonly from: Pose;
-  readonly to: Pose;
-  elapsed: number;
-  /** Destroy the node when the tween ends (it faded out of existence). */
-  readonly dispose: boolean;
-}
 
 /**
  * One shape on screen. `holder` sits at the shape's center and carries its rotation, so
@@ -74,7 +57,6 @@ interface Trail {
 const LASER_MS = 650;
 const POP_MS = 520;
 /** Damped spring from 0 to 1 with a little overshoot. */
-const springPop = (t: number): number => 1 - Math.exp(-7 * t) * Math.cos(11 * t);
 
 /** A floating emoji reaction (screen space). */
 interface Floater {
@@ -103,9 +85,6 @@ const GRID_SPACING = 24;
 /** Above this many selected shapes, draw one bounding box instead of every outline. */
 const MAX_OUTLINES = 300;
 const FONT = "Inter, Helvetica Neue, Arial, sans-serif";
-const easeOutCubic = (t: number): number => 1 - (1 - t) ** 3;
-const poseOf = (v: ShapeView, alpha = 1): Pose => ({ x: v.x, y: v.y, w: v.w, h: v.h, rotation: v.rotation ?? 0, alpha });
-const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 
 interface CursorView {
   readonly root: Container;
@@ -518,7 +497,7 @@ export class Renderer {
     grid.tilePosition.set(v.x, v.y);
     grid.tileScale.set(v.zoom);
     // Fade the dots out when zoomed far out, before they turn into noise.
-    grid.alpha = Math.min(1, Math.max(0, (v.zoom - 0.3) / 0.4));
+    grid.alpha = gridAlpha(v.zoom);
   }
 
   /** Apply only what changed since the last frame. */
@@ -561,6 +540,7 @@ export class Renderer {
       node.view = view;
       this.#applyLook(node);
       if (animate) this.#tween(node, target, false);
+      else if (scene.glide.has(id) && !samePose(node.pose, target)) this.#tween(node, target, false, GLIDE_MS);
       else if (running && !running.dispose && samePose(running.to, target)) {
         // The worker confirming the geometry this node is already animating to: let the
         // animation finish instead of snapping to the end (AI cards fly in this way).
@@ -571,6 +551,7 @@ export class Renderer {
       }
     }
     scene.dirty.clear();
+    scene.glide.clear();
     this.#overlayDirty = true;
     this.#arrowsDirty = true;
   }
@@ -584,19 +565,8 @@ export class Renderer {
   /** Viewport culling: mount only shapes inside the padded visible world bounds. */
   #updateCulling(v: Viewport): void {
     const vw = this.visibleWorld;
-    const pad = Math.max(250, 200 / v.zoom);
-    const c = this.#lastCullRect;
-    const needRecull =
-      this.#cullDirty ||
-      !c ||
-      Math.abs(v.zoom - this.#lastCullZoom) / this.#lastCullZoom > 0.25 ||
-      vw.x < c.x + pad * 0.25 ||
-      vw.y < c.y + pad * 0.25 ||
-      vw.x + vw.w > c.x + c.w - pad * 0.25 ||
-      vw.y + vw.h > c.y + c.h - pad * 0.25;
-    if (!needRecull) return;
-
-    const cullRect: Rect = { x: vw.x - pad, y: vw.y - pad, w: vw.w + pad * 2, h: vw.h + pad * 2 };
+    if (!this.#cullDirty && !needsRecull(vw, v.zoom, this.#lastCullRect, this.#lastCullZoom)) return;
+    const cullRect = cullRectFor(vw, v.zoom);
     const nextOrder = this.#scene.queryIdsInRect(cullRect);
     const orderChanged =
       this.#scene.orderDirty ||
@@ -662,25 +632,16 @@ export class Renderer {
     node.holder.destroy({ children: true });
   }
 
-  #tween(node: ShapeNode, to: Pose, dispose: boolean): void {
-    this.#tweens.set(node, { from: { ...node.pose }, to, elapsed: 0, dispose });
+  #tween(node: ShapeNode, to: Pose, dispose: boolean, ms = TWEEN_MS): void {
+    this.#tweens.set(node, { from: { ...node.pose }, to, elapsed: 0, dispose, ms });
   }
 
   #stepTweens(dtMs: number): void {
     for (const [node, tween] of this.#tweens) {
-      tween.elapsed += dtMs;
-      const t = easeOutCubic(Math.min(1, tween.elapsed / TWEEN_MS));
-      const { from, to } = tween;
-      node.pose = {
-        x: lerp(from.x, to.x, t),
-        y: lerp(from.y, to.y, t),
-        w: lerp(from.w, to.w, t),
-        h: lerp(from.h, to.h, t),
-        rotation: lerp(from.rotation, to.rotation, t),
-        alpha: lerp(from.alpha, to.alpha, t),
-      };
+      const step = stepTween(tween, dtMs);
+      node.pose = step.pose;
       this.#place(node);
-      if (tween.elapsed < TWEEN_MS) continue;
+      if (!step.done) continue;
       this.#tweens.delete(node);
       if (tween.dispose) this.#dispose(node);
     }
@@ -1264,17 +1225,4 @@ export class Renderer {
   }
 }
 
-const samePose = (a: Pose, b: Pose): boolean => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && a.rotation === b.rotation;
 
-/** Pen points in the holder's local frame (centered on the box). */
-function parsePath(points: string | undefined, w: number, h: number): Point[] {
-  if (!points) return [];
-  const out: Point[] = [];
-  for (const pair of points.split(" ")) {
-    const comma = pair.indexOf(",");
-    const x = Number(pair.slice(0, comma));
-    const y = Number(pair.slice(comma + 1));
-    if (comma > 0 && Number.isFinite(x) && Number.isFinite(y)) out.push({ x: (x - 0.5) * w, y: (y - 0.5) * h });
-  }
-  return out;
-}

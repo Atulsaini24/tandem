@@ -8,6 +8,7 @@ import * as THREE from "three";
 import type { Editor } from "../canvas/editor";
 import { parseScene, sceneRadius, type Backdrop, type Material, type Motion, type SceneObject, type SceneSpec } from "../canvas/scenes";
 import { useUiStore } from "../state/ui-store";
+import { isPhone } from "./usePhone";
 import { useSceneVersion } from "./useScene";
 
 const MAX_LIVE = 4;
@@ -817,7 +818,48 @@ export interface SceneViewProps {
   readonly xr?: XRStore;
 }
 
-export function SceneView({ spec, orbiting, explore = NO_EXPLORE, paused = false, autoRotate, reset = 0, xr }: SceneViewProps) {
+let webgl: boolean | undefined;
+/** Can this browser draw WebGL at all? (Checked once.) */
+function webglOk(): boolean {
+  if (webgl === undefined) {
+    try {
+      const c = document.createElement("canvas");
+      webgl = Boolean(c.getContext("webgl2") ?? c.getContext("webgl"));
+    } catch {
+      webgl = false;
+    }
+  }
+  return webgl;
+}
+
+/**
+ * A 3D scene, or a clear message instead of a blank box: when the browser has no WebGL,
+ * or the GPU dropped the context (phones do this under memory pressure) — tap to redraw.
+ */
+export function SceneView(props: SceneViewProps) {
+  const [lost, setLost] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  if (!webglOk()) {
+    return <div className="grid h-full w-full place-items-center bg-[#0d1020] p-3 text-center text-[12px] font-semibold text-white/80">3D needs WebGL, which this browser has turned off.</div>;
+  }
+  if (lost) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setLost(false);
+          setGeneration((g) => g + 1);
+        }}
+        className="pointer-events-auto grid h-full w-full place-items-center bg-[#0d1020] p-3 text-center text-[12px] font-semibold text-white/85"
+      >
+        3D paused to free up memory · tap to redraw
+      </button>
+    );
+  }
+  return <SceneCanvas key={generation} {...props} onLost={() => setLost(true)} />;
+}
+
+function SceneCanvas({ spec, orbiting, explore = NO_EXPLORE, paused = false, autoRotate, reset = 0, xr, onLost }: SceneViewProps & { onLost: () => void }) {
   const r = sceneRadius(spec);
   const night = spec.backdrop === "night" || spec.backdrop === "space";
   const hasGround = spec.objects.some((o) => o.shape === "plane");
@@ -834,9 +876,16 @@ export function SceneView({ spec, orbiting, explore = NO_EXPLORE, paused = false
     // The canvas only takes pointer events while exploring: otherwise clicks go through to
     // the board (to select, move, or double-click to explore).
     <Canvas
-      shadows
-      dpr={[1, 1.5]}
+      // Phones: no shadow maps and a lower pixel ratio, so scenes stay smooth and cool.
+      shadows={!isPhone()}
+      dpr={isPhone() ? [1, 1.25] : [1, 1.5]}
       gl={{ antialias: true }}
+      onCreated={({ gl }) =>
+        gl.domElement.addEventListener("webglcontextlost", (e) => {
+          e.preventDefault();
+          onLost();
+        })
+      }
       style={{ pointerEvents: orbiting ? "auto" : "none", touchAction: "none" }}
       camera={{ position: [r * 0.78, r * 0.52, r * 0.95], fov: 42, near: 0.05, far: 800 }}
       onPointerMissed={() => explore.select(undefined)}

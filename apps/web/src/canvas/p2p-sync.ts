@@ -20,9 +20,17 @@ interface PeerLink {
   dc: RTCDataChannel | undefined;
 }
 
+/**
+ * Public STUN lets two browsers on different networks find a direct path (most home and
+ * office NATs). Without any, only devices on the same network connect peer to peer, and
+ * everything else takes the longer trip through the server. VITE_ICE_SERVERS overrides
+ * (add a TURN server there for strict mobile networks).
+ */
+export const DEFAULT_ICE: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
+
 function iceServers(): RTCIceServer[] {
   const raw = (import.meta.env as Record<string, string | undefined>).VITE_ICE_SERVERS;
-  if (!raw) return [];
+  if (!raw) return DEFAULT_ICE;
   try {
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed) ? (parsed as RTCIceServer[]) : [];

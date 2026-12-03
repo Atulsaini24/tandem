@@ -572,22 +572,77 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
       room.offer(result, item.delta, { client: item.conn, clientSeq: item.clientSeq });
       if (result % snapshotEvery === 0 && !room.isPrivate) snapshotAt = result;
     });
-    if (snapshotAt !== undefined) {
-      await store.putSnapshot(room.docId, { seq: snapshotAt, state: await stateAt(room.docId, snapshotAt) });
-      stats.snapshotsWritten += 1;
-    }
+    // Snapshots and leases are bookkeeping, not delivery: they run behind the room queue
+    // (see `background`) so the next batch of edits never waits on them.
+    if (snapshotAt !== undefined) queueSnapshot(room.docId, snapshotAt);
     // Only advance leases for clients in this batch who pushed/acked; offline or other clients
     // keep their last-known cursor until they ACK or reconnect.
-    const batchClients = new Map<string, number>();
     results.forEach((result, i) => {
       const item = batch[i];
-      if (item && typeof result === "number") {
-        batchClients.set(item.conn.clientId, Math.max(batchClients.get(item.conn.clientId) ?? 0, result));
-      }
+      if (item && typeof result === "number") queueLease(room.docId, item.conn.clientId, result);
     });
-    for (const [clientId, seq] of batchClients) {
-      await recordLease(room.docId, clientId, seq);
+  }
+
+  /**
+   * Per-document background bookkeeping, run one job at a time and coalesced: a device
+   * dragging for a second queues one lease write (its latest cursor), not twenty, and only
+   * the newest snapshot point. Edits are relayed as soon as they're stored; this follows.
+   */
+  interface Background {
+    leases: Map<string, number>;
+    snapshotAt: number | undefined;
+    running: Promise<void> | undefined;
+  }
+  const background = new Map<string, Background>();
+
+  function backgroundFor(docId: string): Background {
+    let work = background.get(docId);
+    if (!work) {
+      work = { leases: new Map(), snapshotAt: undefined, running: undefined };
+      background.set(docId, work);
     }
+    return work;
+  }
+
+  function queueLease(docId: string, clientId: string, seq: number): void {
+    const work = backgroundFor(docId);
+    work.leases.set(clientId, Math.max(work.leases.get(clientId) ?? 0, seq));
+    runBackground(docId, work);
+  }
+
+  function queueSnapshot(docId: string, seq: number): void {
+    const work = backgroundFor(docId);
+    work.snapshotAt = Math.max(work.snapshotAt ?? 0, seq);
+    runBackground(docId, work);
+  }
+
+  function runBackground(docId: string, work: Background): void {
+    if (work.running) return;
+    work.running = (async () => {
+      while (work.snapshotAt !== undefined || work.leases.size > 0) {
+        const snapshotAt = work.snapshotAt;
+        work.snapshotAt = undefined;
+        const leases = [...work.leases];
+        work.leases.clear();
+        try {
+          if (snapshotAt !== undefined) {
+            await store.putSnapshot(docId, { seq: snapshotAt, state: await stateAt(docId, snapshotAt) });
+            stats.snapshotsWritten += 1;
+          }
+          for (const [clientId, seq] of leases) await recordLease(docId, clientId, seq);
+        } catch (error) {
+          console.error(`background ${docId}:`, error);
+        }
+      }
+    })().finally(() => {
+      work.running = undefined;
+      if (work.leases.size === 0 && work.snapshotAt === undefined) background.delete(docId);
+    });
+  }
+
+  /** Wait until a document's queued snapshot and lease writes are stored. */
+  async function settled(docId: string): Promise<void> {
+    while (background.get(docId)?.running) await background.get(docId)?.running;
   }
 
   async function vectorAt(docId: string, seq: number): Promise<VersionVector> {
@@ -625,6 +680,7 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
   }
 
   async function runGc(docId: string): Promise<GcRunResult> {
+    await settled(docId); // GC reads leases: include the newest ones
     const room = rooms.get(docId);
     // The server can't read an encrypted board, so it can't compact it either.
     if (await isPrivateDoc(docId)) {
@@ -746,6 +802,8 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
       for (const timer of idleTimers.values()) clearTimeout(timer);
       idleTimers.clear();
       for (const client of wss.clients) client.terminate();
+      // Let queued snapshot/lease writes land before the store goes away.
+      await Promise.all([...background.keys()].map((docId) => settled(docId)));
       for (const room of rooms.values()) {
         room.close();
         await bus?.unsubscribe(room.docId);

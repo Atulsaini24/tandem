@@ -4,6 +4,7 @@ import type { Editor } from "../canvas/editor";
 import { TEMPLATES } from "../canvas/templates";
 import { hex } from "../canvas/theme";
 import { useUiStore } from "../state/ui-store";
+import { usePhone } from "./usePhone";
 import { Icon, Kbd, hexColor, panel, softSpring, spring } from "./kit";
 
 /**
@@ -90,11 +91,66 @@ export function EmptyState({ editor }: { editor: Editor | null }) {
     return () => clearInterval(timer);
   }, [editor]);
   const show = editor !== null && empty && !locked && selecting && !dismissed;
+  const phone = usePhone();
+  if (phone) {
+    // Phones: a slim strip above the toolbar, so the canvas stays free to tap on.
+    return (
+      <AnimatePresence>
+        {show && (
+          <motion.div
+            key="empty-phone"
+            className="absolute inset-x-2 bottom-[calc(76px+env(safe-area-inset-bottom))] z-10"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12, pointerEvents: "none", transition: { duration: 0.12 } }}
+          >
+            <div className={`p-3 ${panel}`}>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[15px] font-bold text-ink">A blank canvas</p>
+                  <p className="text-[12px] text-muted">Pick a tool below and tap the board, or start from a template.</p>
+                </div>
+                <button type="button" aria-label="Hide" onClick={() => setDismissed(true)} className="-mr-1 -mt-1 grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-hover">
+                  ✕
+                </button>
+              </div>
+              <div className="scroll-quiet -mx-3 mt-2 flex gap-2 overflow-x-auto px-3 pb-0.5 [&>*]:shrink-0">
+                {TEMPLATES.slice(0, 4).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setDismissed(true);
+                      editor.insertTemplate(t.id);
+                    }}
+                    className="flex h-10 items-center gap-2 rounded-xl border border-line bg-field px-3 text-[13px] font-bold text-ink"
+                  >
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: hex(t.color) }} />
+                    {t.name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDismissed(true);
+                    useUiStore.getState().setGalleryOpen(true);
+                  }}
+                  className="h-10 rounded-xl bg-ink px-3 text-[13px] font-bold text-paper"
+                >
+                  ✨ All {TEMPLATES.length}
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    );
+  }
   return (
     <AnimatePresence>
       {show && (
         <motion.div key="empty" className="pointer-events-none absolute inset-0 flex items-center justify-center px-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.15 } }}>
-          <motion.div initial={{ y: 16, scale: 0.98 }} animate={{ y: 0, scale: 1 }} transition={softSpring} className={`pointer-events-auto w-[560px] max-w-full p-6 ${panel}`}>
+          <motion.div exit={{ pointerEvents: "none" }} initial={{ y: 16, scale: 0.98 }} animate={{ y: 0, scale: 1 }} transition={softSpring} className={`pointer-events-auto w-[560px] max-w-full p-6 ${panel}`}>
             <p className="font-display text-[34px] leading-tight text-ink">A blank canvas.</p>
             <p className="mt-1 text-[14px] text-muted">
               Start from a template, press <Kbd>N</Kbd> for a sticky note, <Kbd>A</Kbd> to connect shapes, or ask the AI.

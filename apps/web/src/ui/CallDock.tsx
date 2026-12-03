@@ -71,7 +71,7 @@ function Dock({ call, editor }: { call: Call; editor: Editor }) {
       <div className="flex flex-wrap justify-end gap-2">
         <AnimatePresence>
           {peers.map((p) => (
-            <Bubble key={p.id} stream={p.stream} name={p.name} color={p.color} mic={p.mic} cam={p.cam} connecting={p.state !== "connected"} />
+            <Bubble key={p.id} stream={p.stream} name={p.name} color={p.color} mic={p.mic} cam={p.cam} connecting={p.state !== "connected"} failed={p.state === "failed"} />
           ))}
         </AnimatePresence>
         <Bubble stream={call.local} name={me.name} color={me.color} mic={call.mic} cam={call.cam} muted mirror />
@@ -126,7 +126,7 @@ function useLevel(stream: MediaStream | undefined, enabled: boolean): number {
   return level;
 }
 
-function Bubble({ stream, name, color, mic, cam, muted, mirror, connecting }: { stream: MediaStream | undefined; name: string; color: number; mic: boolean; cam: boolean; muted?: boolean; mirror?: boolean; connecting?: boolean }) {
+function Bubble({ stream, name, color, mic, cam, muted, mirror, connecting, failed }: { stream: MediaStream | undefined; name: string; color: number; mic: boolean; cam: boolean; muted?: boolean; mirror?: boolean; connecting?: boolean; failed?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     if (ref.current && ref.current.srcObject !== (stream ?? null)) ref.current.srcObject = stream ?? null;
@@ -156,7 +156,7 @@ function Bubble({ stream, name, color, mic, cam, muted, mirror, connecting }: { 
         <span className="truncate">{name}</span>
         {!mic && <span>🔇</span>}
       </div>
-      {connecting && <div className="absolute inset-0 grid place-items-center bg-black/50 text-[11px] font-semibold text-white">Connecting…</div>}
+      {connecting && <div className="absolute inset-0 grid place-items-center bg-black/50 text-[11px] font-semibold text-white">{failed ? "Can't connect" : "Connecting…"}</div>}
     </motion.div>
   );
 }

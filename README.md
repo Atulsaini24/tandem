@@ -55,6 +55,7 @@ links, and an AI that runs on your own machine.
 | **Private boards** | 🔒 **End-to-end encrypted** boards: every change is encrypted in the browser (AES-GCM-256) before it leaves, and the key lives only in the link's `#k=` part, which browsers never send. The server, database and Redis store and relay ciphertext they can't read |
 | **Live text** | Colored **remote carets** with names inside the text box, anchored to characters so they never jump when someone types earlier; a "… is typing" flag on the canvas; **bold, italic and code** (Ctrl+B / Ctrl+I / Ctrl+`) that merge like the text does |
 | **Peer-to-peer sync** | Edits also travel **browser to browser** over WebRTC data channels (milliseconds on a LAN, and editing continues if the server drops); the server stays the durable log, and every peer's edits are checked like the server would |
+| **Phones** | A touch layout: a dock that fits with a labelled **More** sheet, tap-to-place notes, pinch to zoom, hold for the shape menu; tested on an emulated iPhone in CI |
 | **Scale** | An **R-tree** spatial index for hit-testing, box selection and snapping, and **viewport culling** in the renderer, built for 50,000+ shapes |
 | **Install** | An installable **app** (PWA): its own window and icon, opens offline, "New board" shortcut |
 | **Mobile** | Phone layout with drawers, a scrolling dock and a floating AI button; pinch to zoom, two-finger pan, double-tap to edit |

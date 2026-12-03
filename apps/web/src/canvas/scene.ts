@@ -65,6 +65,11 @@ export class Scene {
   #preview: Layer | undefined;
   readonly #localSeq = new Map<NodeId, number>();
   readonly dirty = new Set<NodeId>();
+  /**
+   * Shapes someone else just moved or resized. Their edits arrive in network-sized bursts,
+   * so the renderer glides these to the new pose instead of jumping.
+   */
+  readonly glide = new Set<NodeId>();
   orderDirty = false;
   animate = false;
   /** Bumped on every visible change: panels poll it to know when to re-read. */
@@ -223,6 +228,7 @@ export class Scene {
       if ((this.#localSeq.get(shape.id) ?? 0) > patch.seq) continue; // stale: a newer local edit is showing
       const prev = live.shapes.get(shape.id);
       if (prev) unregisterArrowLinks(live, prev);
+      if (patch.remote && prev && !bulkInit) this.glide.add(shape.id);
       live.shapes.set(shape.id, shape);
       registerArrowLinks(live, shape);
       if (!bulkInit) changedShapes.push(shape);

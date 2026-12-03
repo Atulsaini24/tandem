@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef } from "react";
 import type { Editor } from "../canvas/editor";
 import { useUiStore } from "../state/ui-store";
+import { listModels } from "../canvas/ai-models";
 import { spring } from "./kit";
 
 // The Web Speech API isn't in TypeScript's DOM types yet: just what we use.
@@ -42,6 +43,13 @@ export function Voice({ editor }: { editor: Editor | null }) {
       return;
     }
     const meeting = voice.mode === "meeting";
+    // Voice turns speech into actions with the local AI: say so up front if it can't be
+    // reached (e.g. on a phone, or a hosted copy), instead of failing after you've spoken.
+    void listModels().then((models) => {
+      if (models.length > 0 || stopped) return;
+      useUiStore.getState().setNotice("Voice uses the local AI (Ollama on your computer), and it isn't reachable from here.");
+      useUiStore.getState().setVoice({ mode: "off" });
+    });
     const r = new Ctor();
     rec.current = r;
     r.continuous = meeting;

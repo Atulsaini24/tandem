@@ -18,6 +18,9 @@ import {
 import type { Guide } from "./renderer";
 import { embedLink, importTable, looksLikeTable, offerPhoto } from "./features";
 import { imageFrom } from "./image";
+
+/** How long a finger must rest before the shape menu opens. */
+const LONG_PRESS_MS = 500;
 import type { Point } from "./viewport";
 
 type Mode =
@@ -89,6 +92,9 @@ export class Controller {
   #touches = new Map<number, Point>();
   /** Last single tap (touch), for double-tap = double-click. */
   #lastTap: { at: number; point: Point; start: Point } | undefined;
+  /** Touch long-press opens the shape menu (iOS has no contextmenu event for it). */
+  #pressTimer: ReturnType<typeof setTimeout> | undefined;
+  #longPressed = false;
   #tapStart: Point | undefined;
   /** The shape showing quick-connect handles. */
   #qc: NodeId | undefined;
@@ -219,6 +225,12 @@ export class Controller {
     if (e.pointerType === "touch") {
       this.#touches.set(e.pointerId, screen);
       this.#tapStart = this.#touches.size === 1 ? screen : undefined;
+      clearTimeout(this.#pressTimer);
+      this.#longPressed = false;
+      if (this.#touches.size === 1 && !ui.presenting) {
+        const at = { x: e.clientX, y: e.clientY };
+        this.#pressTimer = setTimeout(() => this.#longPress(world, at), LONG_PRESS_MS);
+      }
       if (this.#touches.size >= 2) {
         // A second finger: whatever the first one started becomes a pinch.
         this.#cancelGesture();
@@ -357,6 +369,8 @@ export class Controller {
     const renderer = this.#editor.renderer;
     if (e.pointerType === "touch" && this.#touches.has(e.pointerId)) {
       this.#touches.set(e.pointerId, screen);
+      const start = this.#tapStart;
+      if (!start || Math.hypot(screen.x - start.x, screen.y - start.y) > 10) clearTimeout(this.#pressTimer);
       if (mode.kind === "pinch") {
         const [a, b] = [...this.#touches.values()];
         if (!a || !b) return;
@@ -501,6 +515,14 @@ export class Controller {
     if (this.#canvas.hasPointerCapture(e.pointerId)) this.#canvas.releasePointerCapture(e.pointerId);
     if (e.pointerType === "touch") {
       this.#touches.delete(e.pointerId);
+      clearTimeout(this.#pressTimer);
+      if (this.#longPressed) {
+        // The menu is open: this lift ends the press, it isn't a tap.
+        this.#longPressed = false;
+        this.#tapStart = undefined;
+        this.#mode = { kind: "idle" };
+        return;
+      }
       if (this.#mode.kind === "pinch") {
         // Lifting one finger of a pinch ends it; the other finger doesn't start anything.
         if (this.#touches.size === 0) this.#mode = { kind: "idle" };
@@ -522,6 +544,19 @@ export class Controller {
       }
     }
     this.#finishUp(e);
+  }
+
+  /** A finger held still: open the radial menu there, as right-click does. */
+  #longPress(world: Point, at: Point): void {
+    if (this.#touches.size !== 1) return;
+    const ui = useUiStore.getState();
+    this.#cancelGesture();
+    this.#longPressed = true;
+    if (ui.editing) ui.setEditing(undefined);
+    const hit = this.#hit(world);
+    if (hit !== undefined && !ui.selection.has(hit)) this.#editor.select([hit]);
+    navigator.vibrate?.(12);
+    ui.setRadial({ x: at.x, y: at.y, target: hit });
   }
 
   /** Abandon a gesture in progress (a second finger landed): clear its previews. */

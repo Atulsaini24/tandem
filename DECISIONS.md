@@ -810,3 +810,32 @@ any change on the board while a new label was open could reset the typed text to
 still-blank label. The open box now takes the board's text only when that text itself
 changed and isn't an echo of my own live save.
 
+## D094 — Remote edits glide, and the server relays before bookkeeping
+Two devices on one board felt laggy for three reasons, each fixed separately. (1) Someone
+else's drag arrives in network-sized bursts and was drawn by snapping, so it stuttered: the
+scene now marks shapes changed by a remote patch, and the renderer glides them to the new
+pose over 120 ms, restarting from wherever they are, so a burst stream reads as motion. My
+own edits and fresh loads still apply instantly. (2) After storing a batch, the server
+awaited a snapshot (replaying the log) and a lease write per device (rebuilding a version
+vector) before it could take the next batch; that bookkeeping now runs on a coalesced
+per-document background queue, and GC and shutdown wait for it. (3) Peer-to-peer links had
+no ICE servers, so only same-network devices ever connected directly; public STUN is now
+the default (VITE_ICE_SERVERS still overrides, for TURN). Distance to the server is the
+remaining cost: host it in the region nearest its users.
+
+## D095 — A phone layout for the board
+Below 768 px the dock is one row that fits (select, hand, note, pen, text, undo, redo) and
+More opens a labelled sheet with every other tool, reactions and actions; nothing hides
+off-screen in an unmarked scroll. The empty-board card becomes a slim strip above the dock
+so the canvas stays tappable. Holding a finger on a shape opens its menu (iOS fires no
+contextmenu), and the inspector shows gestures instead of keyboard shortcuts on touch
+screens. Playwright runs these on an emulated iPhone in CI.
+
+## D096 — 3D, voice and calls fail visibly, not silently
+3D shows a message when WebGL is off and offers "tap to redraw" when the GPU drops the
+context (phones do under memory pressure); phones render without shadow maps at a lower
+pixel ratio. Voice checks that the local AI is reachable before listening, rather than
+failing after you've spoken. Calls retry once with an ICE restart (networks change) and
+then say a participant can't be reached, instead of "Connecting…" forever. The renderer's
+pure logic (poses, tweens, culling, grid, pen paths) moved to render-math.ts with tests.
+
