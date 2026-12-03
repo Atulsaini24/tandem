@@ -1,0 +1,12 @@
+# Render Blueprint: one free web service (sync server + web app).
+# DATABASE_URL (your free Neon Postgres) is entered in Render's dashboard, never committed.
+services:
+  - type: web
+    name: tandem
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false

@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { staticHandler } from "./static.js";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import { CanvasDocument } from "@canvas/doc";
 import {
@@ -40,6 +41,8 @@ export interface SyncServerOptions {
   readonly limits?: RateLimits;
   readonly port?: number;
   readonly host?: string;
+  /** Also serve the built web app from this folder (same origin as sync). */
+  readonly staticDir?: string;
   /** Reject ops stamped further than this in the future (protects every HLC). */
   readonly maxDriftMs?: number;
   readonly maxPayloadBytes?: number;
@@ -172,6 +175,7 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
     batches: 0,
   };
 
+  const serveStatic = options.staticDir ? staticHandler(options.staticDir) : undefined;
   const http = createServer((req, res) => {
     if (req.url === "/health") {
       const memory = process.memoryUsage();
@@ -191,6 +195,10 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
     }
     if (req.url === "/share") {
       handleShare(req, res);
+      return;
+    }
+    if (serveStatic) {
+      void serveStatic(req, res);
       return;
     }
     res.writeHead(404).end();

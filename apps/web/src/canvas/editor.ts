@@ -42,6 +42,8 @@ export interface BoardTarget {
 function syncUrl(): string {
   const configured = import.meta.env.VITE_SYNC_URL as string | undefined;
   const scheme = location.protocol === "https:" ? "wss" : "ws";
+  // "same-origin": the sync server also serves this page (a single deployed service).
+  if (configured === "same-origin") return `${scheme}://${location.host}`;
   return configured ?? `${scheme}://${location.hostname}:8787`;
 }
 

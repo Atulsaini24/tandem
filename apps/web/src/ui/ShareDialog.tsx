@@ -15,6 +15,7 @@ interface Links {
 
 function syncHttpUrl(): string {
   const configured = import.meta.env.VITE_SYNC_URL as string | undefined;
+  if (configured === "same-origin") return location.origin;
   if (configured) return configured.replace(/^ws/, "http");
   return `${location.protocol}//${location.hostname}:8787`;
 }

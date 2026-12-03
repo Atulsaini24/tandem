@@ -10,6 +10,7 @@ import { MemoryStore, type Store } from "./store.js";
  *   DATABASE_URL  Postgres: durable log + snapshots (else: in memory, lost on restart)
  *   REDIS_URL     Redis: connect several instances (requires DATABASE_URL)
  *   AUTH_SECRET   require signed tokens (see auth.ts, and `pnpm token`)
+ *   STATIC_DIR    also serve the built web app from this folder (one service, one URL)
  *   INSTANCE_ID   name of this instance in logs/health (random)
  */
 const port = Number(process.env.PORT ?? 8787);
@@ -32,6 +33,7 @@ const server = await startSyncServer({
   port,
   ...(gcIntervalMs > 0 ? { gcIntervalMs } : {}),
   store,
+  ...(process.env.STATIC_DIR ? { staticDir: process.env.STATIC_DIR } : {}),
   ...(bus ? { bus } : {}),
   ...(authSecret ? { authSecret } : {}),
 });
