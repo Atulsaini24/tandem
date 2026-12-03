@@ -804,6 +804,9 @@ can't see: two people editing one board through the UI, edits made with the app'
 switch merging on reconnect, a board replayed from the server, and a private board that
 opens with its key and refuses a link without it. They read state through the editor's
 debug hook rather than pixels, so they don't break on visual changes. CI runs them with
-Postgres and Redis jobs alongside. Writing them caught a real bug: placing a note or text
-with the mouse closed its text box at once, because the same press moved focus to the canvas.
+Postgres and Redis jobs alongside. Writing them caught two real bugs: placing a note or text
+with the mouse closed its text box at once (the same press moved focus to the canvas), and
+any change on the board while a new label was open could reset the typed text to the saved,
+still-blank label. The open box now takes the board's text only when that text itself
+changed and isn't an echo of my own live save.
 

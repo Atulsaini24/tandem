@@ -28,6 +28,9 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
   });
   const ref = useRef<HTMLTextAreaElement>(null);
   const done = useRef(false);
+  /** The label as the board last had it, and the last label I sent myself. */
+  const seen = useRef(initial.current);
+  const sent = useRef<string | undefined>(undefined);
   const live = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [, force] = useState(0);
   const caretTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -63,6 +66,11 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
       lastVersion = editor.scene.version;
       const remoteLabel = editor.scene.get(id)?.label;
       if (remoteLabel === undefined) return;
+      // Only take the board's text when the text itself changed, and not to my own
+      // (possibly older) live save: other changes on the board must never reset my typing.
+      if (remoteLabel === seen.current) return;
+      seen.current = remoteLabel;
+      if (remoteLabel === sent.current) return;
       setValue((prev) => {
         if (prev === remoteLabel) return prev;
         const node = ref.current;
@@ -112,7 +120,10 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
     if (done.current) return;
     done.current = true;
     clearTimeout(live.current);
-    if (commit) editor.setLabel(id, value.trim());
+    // Read the box itself: a fast Enter can arrive before React has re-rendered with the
+    // last keystrokes, and `value` would then save stale (even empty) text.
+    const text = ref.current?.value ?? value;
+    if (commit) editor.setLabel(id, text.trim());
     else editor.setLabel(id, initial.current.trim() ? initial.current : "");
     useUiStore.getState().setEditing(undefined);
   };
@@ -176,7 +187,10 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
         setValue(next);
         clearTimeout(live.current);
         live.current = setTimeout(() => {
-          if (next.trim()) editor.setLabel(id, next);
+          if (next.trim()) {
+            sent.current = next;
+            editor.setLabel(id, next);
+          }
           // Anchor the caret against the text the others now have.
           reportCaret();
         }, LIVE_MS);
@@ -195,7 +209,8 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
             const end = node.selectionEnd ?? 0;
             if (end > start) {
               const mark = e.key.toLowerCase() === "b" ? "bold" : e.key.toLowerCase() === "i" ? "italic" : "code";
-              editor.setLabel(id, value);
+              sent.current = node.value;
+              editor.setLabel(id, node.value);
               editor.formatLabel(id, start, end, mark, true);
             }
           }

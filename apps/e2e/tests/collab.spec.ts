@@ -100,6 +100,7 @@ test("a board survives a reload (stored and replayed)", async ({ browser }) => {
   const path = board();
   const alice = await person(browser, path);
   await addNote(alice, "keep me", 400, 300);
+  await expect.poll(() => labels(alice)).toEqual(["keep me"]);
   await expect(status(alice)).toBeVisible();
   const late = await person(browser, path);
   await expect.poll(() => labels(late)).toEqual(["keep me"]);
