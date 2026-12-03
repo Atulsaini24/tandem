@@ -15,6 +15,8 @@ export type BusMessage =
   | { readonly kind: "leave"; readonly clientId: string }
   /** A point-to-point message for a client that may be on another instance. */
   | { readonly kind: "signal"; readonly from: string; readonly to: string; readonly payload: Uint8Array }
+  /** Server-attested client role on this document (for P2P permission checks). */
+  | { readonly kind: "role"; readonly clientId: string; readonly readOnly: boolean }
   /** "Re-announce your local presences on this document" (a new instance joined it). */
   | { readonly kind: "who" };
 
@@ -34,6 +36,7 @@ const PRESENCE = 2;
 const LEAVE = 3;
 const WHO = 4;
 const SIGNAL = 5;
+const ROLE = 6;
 
 export function encodeBusMessage(from: string, message: BusMessage): Uint8Array {
   const w = new Writer();
@@ -62,6 +65,11 @@ export function encodeBusMessage(from: string, message: BusMessage): Uint8Array 
       w.str(message.to);
       w.bytes(message.payload);
       break;
+    case "role":
+      w.byte(ROLE);
+      w.str(message.clientId);
+      w.byte(message.readOnly ? 1 : 0);
+      break;
   }
   return w.finish();
 }
@@ -78,6 +86,11 @@ export function decodeBusMessage(bytes: Uint8Array): { from: string; message: Bu
     return { from, message };
   }
   if (kind === SIGNAL) return { from, message: { kind: "signal", from: r.str(), to: r.str(), payload: r.rest() } };
+  if (kind === ROLE) {
+    const message: BusMessage = { kind: "role", clientId: r.str(), readOnly: r.byte() === 1 };
+    r.end();
+    return { from, message };
+  }
   if (kind === WHO) {
     r.end();
     return { from, message: { kind: "who" } };

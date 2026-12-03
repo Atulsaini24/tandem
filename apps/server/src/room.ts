@@ -4,6 +4,7 @@ import type { Store } from "./store.js";
 /** What a Room needs from a connection. */
 export interface RoomClient {
   readonly clientId: string;
+  readonly role: "editor" | "viewer";
   presence: Uint8Array | undefined;
   send(message: ServerMessage): void;
   sendRaw(bytes: Uint8Array): void;
@@ -42,8 +43,18 @@ export class Room {
   readonly clients = new Set<RoomClient>();
   /** Presence of clients connected to OTHER instances (learned via the bus). */
   readonly remotePresence = new Map<string, Uint8Array>();
+  /** Roles of clients connected to OTHER instances (learned via the bus). */
+  readonly remoteRoles = new Map<string, boolean>();
   /** Highest seq delivered (in order) to this room's clients. */
   delivered = 0;
+  /** True when the room holds E2EE private board ciphertext (server cannot inspect/snapshot deltas). */
+  isPrivate = false;
+  /**
+   * Whether isPrivate was read from the stored log (the source of truth). Until a board has
+   * any history, the first client to open it decides; after that nobody can flip it, even
+   * after this room is evicted, the server restarts, or another instance serves it.
+   */
+  privacyKnown = false;
   readonly stats = { gapFills: 0, outOfOrder: 0 };
 
   readonly #store: Store;

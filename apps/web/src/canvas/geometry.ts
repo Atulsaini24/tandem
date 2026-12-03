@@ -163,8 +163,17 @@ export function visualBounds(s: ShapeView, lookup: Lookup): Rect {
     const { a, b } = arrowEnds(s, lookup);
     return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.max(1, Math.abs(a.x - b.x)), h: Math.max(1, Math.abs(a.y - b.y)) };
   }
-  if (!s.rotation) return s.kind === "frame" ? { x: s.x, y: s.y - FRAME_TITLE_H, w: s.w, h: s.h + FRAME_TITLE_H } : s;
-  return boundsOfPoints(corners(s)) ?? s;
+  const base = s.kind === "frame" ? { x: s.x, y: s.y - FRAME_TITLE_H, w: s.w, h: s.h + FRAME_TITLE_H } : s;
+  if (!s.rotation) return base;
+  const c = center(s);
+  const r = s.rotation;
+  const pts = [
+    { x: base.x, y: base.y },
+    { x: base.x + base.w, y: base.y },
+    { x: base.x + base.w, y: base.y + base.h },
+    { x: base.x, y: base.y + base.h },
+  ].map((p) => rotate(p, c, r));
+  return boundsOfPoints(pts) ?? base;
 }
 
 export function boundsOfPoints(points: readonly Point[]): Rect | undefined {

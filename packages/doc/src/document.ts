@@ -8,13 +8,16 @@ import {
   VersionVector,
   compareTimestamps,
   positionsBetween,
+  type CharId,
   type LWWMapEntry,
   type LWWMapState,
+  type MarkType,
   type MoveOp,
   type NodeId,
   type PhysicalClock,
   type ReplicaId,
   type TextDelta,
+  type TextSpan,
   type Timestamp,
   type TreeDelta,
   type TreeNode,
@@ -63,6 +66,8 @@ export interface ShapeProps {
 
 export interface ShapeView extends ShapeProps {
   readonly id: NodeId;
+  /** Rich-text spans (bold, italic, code) when Peritext marks exist on the shape's label. */
+  readonly spans?: readonly TextSpan[];
   /** Dot votes: who voted for this shape (read-only view; see CanvasDocument.vote). */
   readonly voters?: readonly string[];
   /**
@@ -213,7 +218,13 @@ function readShape(id: NodeId, props: LWWMap<PropValue>, fugue?: FugueText): Sha
   for (const [key, empty] of Object.entries(OPTIONAL_KEYS)) {
     if (key === "label" && fugue !== undefined) {
       const text = fugue.toString();
-      if (text !== "") view.label = text;
+      if (text !== "") {
+        view.label = text;
+        const spans = fugue.spans();
+        if (spans.some((sp) => sp.bold || sp.italic || sp.code)) {
+          (view as Record<string, unknown>).spans = spans;
+        }
+      }
       continue;
     }
     const value = props.get(key);
@@ -270,8 +281,8 @@ const propKey = (id: NodeId, key: string): string => `${id}\u0000${key}`;
 
 export class CanvasDocument {
   readonly clock: HybridLogicalClock;
-  readonly versionVector = new VersionVector();
-  readonly #tree: MoveTree;
+  versionVector = new VersionVector();
+  #tree: MoveTree;
   readonly #props = new Map<NodeId, LWWMap<PropValue>>();
   readonly #texts = new Map<NodeId, FugueText>();
   #undoStack: UndoEntry[] = [];
@@ -280,6 +291,16 @@ export class CanvasDocument {
   constructor(replica: ReplicaId, physical?: PhysicalClock) {
     this.clock = new HybridLogicalClock(replica, physical);
     this.#tree = new MoveTree(this.clock);
+  }
+
+  /** Clear all state before reloading from a fresh server snapshot on lease expiry. */
+  resetEmpty(): void {
+    this.#tree = new MoveTree(this.clock);
+    this.#props.clear();
+    this.#texts.clear();
+    this.#undoStack = [];
+    this.#redoStack = [];
+    this.versionVector = new VersionVector();
   }
 
   /** Full state of all CRDTs, ready to send to a peer or persist. */
@@ -596,6 +617,40 @@ export class CanvasDocument {
     return this.editLabel(id, { index: prefix, deleteCount, insert }, options);
   }
 
+  /** Apply a Peritext formatting mark over `[startIndex, endIndex)` on a shape's label. */
+  formatLabel(id: NodeId, startIndex: number, endIndex: number, mark: MarkType, active: boolean): DocDelta {
+    if (!this.#props.has(id) || id === META_ID) return EMPTY_DELTA;
+    let fugue = this.#texts.get(id);
+    const inserts = [];
+    if (!fugue) {
+      fugue = new FugueText(this.clock.replica);
+      this.#texts.set(id, fugue);
+      const legacy = this.#props.get(id)?.get("label");
+      if (typeof legacy === "string" && legacy.length > 0) {
+        const seed = fugue.insert(0, legacy);
+        inserts.push(...seed.inserts);
+      }
+    }
+    const ts = this.clock.now();
+    this.versionVector.observe(ts);
+    const fmt = fugue.format(startIndex, endIndex, mark, active, ts);
+    const marks = fmt.marks ?? [];
+    if (inserts.length === 0 && marks.length === 0) return EMPTY_DELTA;
+    return { tree: [], props: [], texts: [[id, { inserts, deletes: [], marks }]] };
+  }
+
+  /** Get a stable CharId-anchored caret position for `index` in shape `id`'s label. */
+  anchorAtLabel(id: NodeId, index: number): CharId | null {
+    const fugue = this.#texts.get(id);
+    return fugue ? fugue.anchorAt(index) : null;
+  }
+
+  /** Resolve a CharId caret anchor back to a current visible index in shape `id`'s label. */
+  indexOfLabelAnchor(id: NodeId, anchor: CharId | null): number {
+    const fugue = this.#texts.get(id);
+    return fugue ? fugue.indexOfAnchor(anchor) : 0;
+  }
+
   /** Apply a delta from another replica. Returns the ids whose view may have changed. */
   merge(delta: DocDelta): Set<NodeId> {
     this.#tree.merge(delta.tree);
@@ -610,6 +665,11 @@ export class CanvasDocument {
   /**
    * Garbage-collect causally stable deleted tree nodes and LWW tombstones using
    * the sync layer's causal stability horizon.
+   *
+   * Note on FugueText (Phase 4 vs Phase 5 invariant): character tombstones inside
+   * live shapes' FugueText trees are intentionally preserved so CharId-anchored
+   * carets and Peritext formatting marks never lose their anchors; a shape's
+   * FugueText is only dropped once the entire shape is purged from MoveTree.
    */
   gc(horizon: VersionVector): { treeOpsCollected: number; tombstonesCollected: number; shapesPurged: number } {
     const treeOpsCollected = this.#tree.gc(horizon);
@@ -629,6 +689,102 @@ export class CanvasDocument {
     }
 
     return { treeOpsCollected, tombstonesCollected, shapesPurged };
+  }
+
+  /**
+   * Re-apply a client's unsent local changes onto a fresh document state after a
+   * GC lease expiry reset (`RESET_REQUIRED`), avoiding resurrection of shapes that
+   * were deleted and garbage-collected on the server while offline.
+   */
+  rebasePendingEdits(
+    localShapesBeforeReset: readonly ShapeView[],
+    pendingDeltas: readonly DocDelta[],
+  ): DocDelta {
+    const createdIds = new Set<NodeId>();
+    const deletedIds = new Set<NodeId>();
+    const editedProps = new Map<NodeId, Set<string>>();
+    const editedTexts = new Set<NodeId>();
+
+    for (const d of pendingDeltas) {
+      for (const op of d.tree) {
+        if (op.parent === "__trash__") {
+          deletedIds.add(op.child);
+          createdIds.delete(op.child);
+        } else {
+          // A create or move-back from trash
+          createdIds.add(op.child);
+          deletedIds.delete(op.child);
+        }
+      }
+      for (const [id, map] of d.props) {
+        let keys = editedProps.get(id);
+        if (!keys) {
+          keys = new Set();
+          editedProps.set(id, keys);
+        }
+        for (const k of map.keys()) keys.add(k);
+      }
+      if (d.texts) {
+        for (const [id] of d.texts) editedTexts.add(id);
+      }
+    }
+
+    const localById = new Map(localShapesBeforeReset.map((s) => [s.id, s]));
+    const toCreate: Array<{ id: NodeId; props: ShapeProps }> = [];
+    const toUpdate: Array<{ id: NodeId; patch: Partial<ShapeProps> }> = [];
+    const toDelete: NodeId[] = [];
+    const textDeltas: Array<readonly [NodeId, TextDelta]> = [];
+
+    for (const id of deletedIds) {
+      if (this.shape(id)) toDelete.push(id);
+    }
+
+    for (const [id, local] of localById) {
+      const serverShape = this.shape(id);
+      if (!serverShape) {
+        if (createdIds.has(id) && editedProps.get(id)?.has("kind")) {
+          const { id: _id, voters: _v, replies: _r, ...props } = local;
+          void _id;
+          void _v;
+          void _r;
+          toCreate.push({ id, props: props as ShapeProps });
+        }
+        continue;
+      }
+      const touched = editedProps.get(id);
+      if (touched) {
+        const patch: Record<string, PropValue> = {};
+        for (const key of PROP_KEYS) {
+          if (!touched.has(key)) continue;
+          const val = (local as unknown as Record<string, PropValue | undefined>)[key];
+          if (val !== undefined) patch[key] = val;
+          else if (isOptional(key)) patch[key] = OPTIONAL_KEYS[key];
+        }
+        if (Object.keys(patch).length > 0) toUpdate.push({ id, patch: patch as Partial<ShapeProps> });
+      }
+      if (editedTexts.has(id) && local.label !== undefined && local.label !== serverShape.label) {
+        const td = this.setLabelText(id, local.label);
+        if (td.texts) textDeltas.push(...td.texts);
+      }
+    }
+
+    const tree: MoveOp[] = [];
+    const props: Array<readonly [NodeId, LWWMapState<PropValue>]> = [];
+    if (toCreate.length > 0) {
+      const d = this.createShapes(toCreate);
+      tree.push(...d.tree);
+      props.push(...d.props);
+    }
+    if (toUpdate.length > 0) {
+      const d = this.updateShapes(toUpdate);
+      tree.push(...d.tree);
+      props.push(...d.props);
+    }
+    if (toDelete.length > 0) {
+      const d = this.deleteShapes(toDelete);
+      tree.push(...d.tree);
+    }
+    return textDeltas.length > 0 ? { tree, props, texts: textDeltas } : { tree, props };
   }
 
   /** The shape as it should render, or undefined if deleted / not (yet) complete. */

@@ -2,6 +2,7 @@ import { CanvasDocument, type DocDelta } from "@canvas/doc";
 import { decodeDelta, encodeDelta } from "./codec.js";
 import { SyncClient, type HistoryVersion, type SocketLike, type SyncResume, type SyncState } from "./client.js";
 import type { LoadedReplica, LocalStore } from "./local-store.js";
+import type { PeerTransport } from "./peer-transport.js";
 import { decodePresence, encodePresence, type Presence } from "./presence.js";
 
 /**
@@ -32,10 +33,13 @@ export interface OfflineReplicaOptions {
   readonly onSignal?: (from: string, data: string) => void;
   readonly createSocket?: (url: string) => SocketLike;
   readonly token?: string;
+  readonly encryptionKey?: string;
   readonly minBackoffMs?: number;
   readonly maxBackoffMs?: number;
   /** Compact the local log into a snapshot after this many entries. */
   readonly compactEvery?: number;
+  readonly peerTransport?: PeerTransport;
+  readonly onPeerRole?: (clientId: string, readOnly: boolean | null) => void;
 }
 
 export interface RestoreInfo {
@@ -83,6 +87,7 @@ export class OfflineReplica {
     this.restored = restored;
     this.#storage = options.storage;
     this.#compactEvery = options.compactEvery ?? 500;
+    let leaseResetShapes: ReturnType<CanvasDocument["shapes"]> | undefined;
     this.sync = new SyncClient({
       url: options.url,
       docId: options.docId,
@@ -90,11 +95,35 @@ export class OfflineReplica {
       initial: resume,
       onDelta: (delta, info) => {
         this.doc.merge(delta);
-        this.#storage?.recordRemote(this.docId, this.replicaId, info.bytes, info.serverSeq);
-        this.#maybeCompact();
+        if (info.serverSeq !== undefined) {
+          this.#storage?.recordRemote(this.docId, this.replicaId, info.bytes, info.serverSeq);
+          this.#maybeCompact();
+        }
         options.onRemote?.(delta);
       },
       onAck: (clientSeq, cursor) => this.#storage?.recordAck(this.docId, this.replicaId, clientSeq, cursor),
+      onOutboxCoalesced: (replacements) => this.#storage?.replaceOutbox(this.docId, this.replicaId, replacements),
+      onLeaseResetStart: () => {
+        leaseResetShapes = this.doc.shapes();
+        this.doc.resetEmpty();
+        this.#storage?.resetCursor(this.docId, this.replicaId, 0);
+        this.#storage?.recordAck(this.docId, this.replicaId, Number.MAX_SAFE_INTEGER, 0);
+        this.#storage?.compact(this.docId, this.replicaId, encodeDelta(this.doc.state));
+      },
+      onLeaseResetComplete: (pendingDeltas) => {
+        const saved = leaseResetShapes;
+        leaseResetShapes = undefined;
+        if (saved) {
+          if (pendingDeltas.length > 0) {
+            const rebased = this.doc.rebasePendingEdits(saved, pendingDeltas);
+            this.commit(rebased);
+          }
+          const removals = saved
+            .filter((s) => !this.doc.shape(s.id))
+            .map((s) => ({ ts: { wall: 0, counter: 0, replica: this.replicaId }, child: s.id, parent: "__trash__", position: "a0" }));
+          options.onRemote?.({ tree: removals, props: this.doc.state.props, ...(this.doc.state.texts ? { texts: this.doc.state.texts } : {}) });
+        }
+      },
       onServerReset: (head) => {
         this.#storage?.resetCursor(this.docId, this.replicaId, head);
         // The server only accepts ops a client authored itself, so each client re-seeds
@@ -124,8 +153,11 @@ export class OfflineReplica {
       ...(options.onState ? { onState: options.onState } : {}),
       ...(options.createSocket ? { createSocket: options.createSocket } : {}),
       ...(options.token ? { token: options.token } : {}),
+      ...(options.encryptionKey ? { encryptionKey: options.encryptionKey } : {}),
       ...(options.minBackoffMs === undefined ? {} : { minBackoffMs: options.minBackoffMs }),
       ...(options.maxBackoffMs === undefined ? {} : { maxBackoffMs: options.maxBackoffMs }),
+      ...(options.peerTransport ? { peerTransport: options.peerTransport } : {}),
+      ...(options.onPeerRole ? { onPeerRole: options.onPeerRole } : {}),
     });
   }
 

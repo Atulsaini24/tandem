@@ -742,3 +742,58 @@ same-origin GETs (never the sync socket or the local AI): pages are network-firs
 cached shell as fallback, hashed assets cache-first. It's registered only in production
 builds, so dev's live reload never fights a cache.
 
+## D086 — Queued offline edits are merged before they're sent
+A 10-second offline drag queues ~200 property updates (one per 50 ms flush). On reconnect
+the client merges consecutive unsent property-only deltas, keeping the latest value per
+shape and property, into one delta under the last item's sequence number, and replaces
+them in IndexedDB in one transaction. Tree moves and text edits are never merged and act
+as barriers. The server accepts the gap in sequence numbers. 200 deltas become 1.
+
+## D087 — An R-tree indexes the scene, and the renderer culls
+Hit-testing, box selection and snapping were linear scans. The scene now keeps an R-tree
+of each shape's visual (rotated) bounds; queries return candidates, sorted back to front
+for hit-testing. Arrows are re-indexed when the shapes they connect move. The renderer
+only updates and shows nodes inside the viewport (plus a margin), so work tracks what's
+on screen, not the board's size.
+
+## D088 — Peers sync directly, but the server stays the record
+Deltas also go peer to peer over WebRTC data channels (signalled through SIGNAL). The
+receiving browser validates them exactly as the server does and drops edits from anyone
+the server says is a viewer (the server attests each client's role). Direct deltas update
+the document but never the server cursor: only the server's ordered DELTA does, and the
+copy that arrives that way later is a harmless duplicate. Tested against a simulated mesh
+that drops, delays and reorders.
+
+## D089 — Garbage collection waits for every device that might come back
+Each device holds a lease (cursor + version vector), stored with the document, renewed
+while connected and valid 7 days after it leaves. The server compacts up to the stable
+horizon across active leases only, on a timer. A device returning after its lease expired
+gets RESET_REQUIRED (protocol v5): it reloads from the compacted snapshot and its pending
+edits are re-applied on top, so nothing that was collected comes back. Deleted text
+characters are only dropped with their shape, so caret and format anchors stay valid.
+
+## D090 — Carets are anchored to characters, resolved where they're shown
+A caret travels in presence as the CharId of the character before it, never as an index:
+an index goes stale as soon as someone types earlier in the text. The worker (which holds
+the text CRDT) turns my index into an anchor on the way out and others' anchors into
+indexes on the way in, and re-resolves them after every edit. Inside an open text box a
+see-through copy of the box places each caret exactly; elsewhere a "… is typing" flag
+marks the shape.
+
+## D091 — Formatting is Peritext-style marks on character ranges
+Bold, italic and code are marks anchored to CharIds with their own timestamps, so they
+survive concurrent inserts at their edges and merge without conflicts. Formatted labels
+render through Pixi HTMLText (plain ones keep the faster Text), and SVG export writes
+styled runs.
+
+## D092 — Private boards: encrypted in the browser, recognised from the log
+Opt-in: the key (AES-GCM-256) is generated in the browser and kept in the URL fragment,
+which is never sent. Each delta gets a fresh 96-bit IV, and the document id and sequence
+number are bound in as additional data, so ciphertext can't be replayed or moved to
+another board. The server stores opaque bytes, so it can't validate, snapshot, compact or
+serve history for these boards; clients validate after decrypting and drop garbage. The
+server decides a board is private from its stored log (is the newest delta ciphertext?),
+not from whoever connects first, so a restart, an evicted room or another instance can't
+let a keyless client in. Limits: a leaked link can't be revoked (make a new board), and
+each device keeps its own decrypted copy for offline use.
+

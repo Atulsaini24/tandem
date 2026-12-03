@@ -1,4 +1,4 @@
-import type { CharId, LWWMapEntry, MoveOp, NodeId, TextDelta, TextInsert, Timestamp } from "@canvas/crdt";
+import type { CharId, LWWMapEntry, MarkType, MoveOp, NodeId, TextDelta, TextInsert, TextMark, Timestamp } from "@canvas/crdt";
 import type { DocDelta, PropValue } from "@canvas/doc";
 
 /**
@@ -254,6 +254,27 @@ export function encodeDelta(delta: DocDelta): Uint8Array {
         body.uint(ref(del.replica));
         body.uint(del.counter);
       }
+      const marks = textDelta.marks ?? [];
+      body.uint(marks.length);
+      for (const m of marks) {
+        timestamp(m.id);
+        body.byte(m.mark === "bold" ? 0 : m.mark === "italic" ? 1 : 2);
+        body.byte(m.active ? 1 : 0);
+        if (m.start) {
+          body.byte(1);
+          body.uint(ref(m.start.replica));
+          body.uint(m.start.counter);
+        } else {
+          body.byte(0);
+        }
+        if (m.end) {
+          body.byte(1);
+          body.uint(ref(m.end.replica));
+          body.uint(m.end.counter);
+        } else {
+          body.byte(0);
+        }
+      }
     }
   }
 
@@ -317,7 +338,26 @@ export function decodeDelta(bytes: Uint8Array): DocDelta {
       for (let j = r.count(2); j > 0; j--) {
         deletes.push({ replica: ref(), counter: r.uint() });
       }
-      texts.push([id, { inserts, deletes }]);
+      const marks: TextMark[] = [];
+      if (r.remaining > 0) {
+        for (let j = r.count(6); j > 0; j--) {
+          const markId = timestamp();
+          const markByte = r.byte();
+          const mark: MarkType = markByte === 0 ? "bold" : markByte === 1 ? "italic" : markByte === 2 ? "code" : (() => { throw new DecodeError(`invalid mark ${markByte}`); })();
+          const activeByte = r.byte();
+          if (activeByte !== 0 && activeByte !== 1) throw new DecodeError(`invalid mark active ${activeByte}`);
+          const hasStart = r.byte();
+          let start: CharId | null = null;
+          if (hasStart === 1) start = { replica: ref(), counter: r.uint() };
+          else if (hasStart !== 0) throw new DecodeError(`invalid mark start ${hasStart}`);
+          const hasEnd = r.byte();
+          let end: CharId | null = null;
+          if (hasEnd === 1) end = { replica: ref(), counter: r.uint() };
+          else if (hasEnd !== 0) throw new DecodeError(`invalid mark end ${hasEnd}`);
+          marks.push({ id: markId, mark, active: activeByte === 1, start, end });
+        }
+      }
+      texts.push([id, marks.length > 0 ? { inserts, deletes, marks } : { inserts, deletes }]);
     }
   }
   r.end();
@@ -328,15 +368,21 @@ export function decodeDelta(bytes: Uint8Array): DocDelta {
 export function timestampsOf(delta: DocDelta): Timestamp[] {
   const out: Timestamp[] = delta.tree.map((op) => op.ts);
   for (const [, entries] of delta.props) for (const entry of entries.values()) out.push(entry.ts);
+  if (delta.texts) {
+    for (const [, textDelta] of delta.texts) {
+      if (textDelta.marks) for (const mark of textDelta.marks) out.push(mark.id);
+    }
+  }
   return out;
 }
 
-/** Every replica id that authored inserts in `delta.texts` (for server-side validation). */
+/** Every replica id that authored inserts or marks in `delta.texts` (for server-side validation). */
 export function textAuthorReplicasOf(delta: DocDelta): string[] {
   const out: string[] = [];
   if (!delta.texts) return out;
   for (const [, textDelta] of delta.texts) {
     for (const ins of textDelta.inserts) out.push(ins.id.replica);
+    if (textDelta.marks) for (const mark of textDelta.marks) out.push(mark.id.replica);
   }
   return out;
 }

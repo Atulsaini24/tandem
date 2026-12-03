@@ -1,4 +1,4 @@
-import type { OutboxItem } from "./client.js";
+import type { OutboxItem, OutboxReplacement } from "./client.js";
 
 /**
  * IndexedDB persistence for offline-first replicas.
@@ -49,6 +49,7 @@ export interface LocalStoreOptions {
 type Op =
   | { readonly kind: "log"; readonly key: readonly [string, string, number]; readonly bytes: Uint8Array }
   | { readonly kind: "outboxPut"; readonly key: readonly [string, string, number]; readonly bytes: Uint8Array }
+  | { readonly kind: "outboxDeleteKey"; readonly key: readonly [string, string, number] }
   | { readonly kind: "outboxDelete"; readonly docId: string; readonly replicaId: string; readonly upTo: number }
   | { readonly kind: "logClear"; readonly docId: string; readonly replicaId: string; readonly upTo: number }
   | { readonly kind: "snapshot"; readonly docId: string; readonly replicaId: string; readonly bytes: Uint8Array };
@@ -172,6 +173,18 @@ export class LocalStore {
     this.#touch(record);
   }
 
+  /** Atomically replace coalesced outbox entries (delete superseded seqs, write merged item under last seq). */
+  replaceOutbox(docId: string, replicaId: string, replacements: readonly OutboxReplacement[]): void {
+    const record = this.#record(docId, replicaId);
+    for (const { dropSeqs, item } of replacements) {
+      for (const seq of dropSeqs) {
+        this.#enqueue({ kind: "outboxDeleteKey", key: [docId, replicaId, seq] });
+      }
+      this.#enqueue({ kind: "outboxPut", key: [docId, replicaId, item.clientSeq], bytes: item.bytes });
+    }
+    this.#touch(record);
+  }
+
   /** Replace snapshot + log with one snapshot of the current state. */
   compact(docId: string, replicaId: string, snapshot: Uint8Array): void {
     const record = this.#record(docId, replicaId);
@@ -249,6 +262,9 @@ export class LocalStore {
           break;
         case "outboxPut":
           outbox.put({ docId: op.key[0], replicaId: op.key[1], clientSeq: op.key[2], bytes: op.bytes });
+          break;
+        case "outboxDeleteKey":
+          outbox.delete(this.#range.only([op.key[0], op.key[1], op.key[2]]));
           break;
         case "outboxDelete":
           outbox.delete(upTo(op.docId, op.replicaId, op.upTo));

@@ -113,4 +113,40 @@ describe("OfflineReplica persistence", () => {
     expect(replica.restored).toEqual({ resumed: false, seeded: false, entries: 0, pending: 0 });
     expect(replica.doc.shapes()).toEqual([]);
   });
+
+  it("coalesces 200 offline drag deltas (10s @ 50ms) into 1 item in IndexedDB without breaking barriers", async () => {
+    const browser = profile();
+    const locks = lockRegistry();
+    const store = await browser.open();
+    const replica = await openReplica(store, locks);
+
+    // 1. Create a shape (tree op -> barrier)
+    replica.commit(replica.doc.createShapes([{ id: "s1", props: rect(0) }]));
+    // 2. Simulate 10 seconds of offline dragging at 50ms flush intervals = 200 deltas
+    for (let i = 1; i <= 200; i++) {
+      replica.commit(replica.doc.updateShapes([{ id: "s1", patch: { x: i * 2, y: i } }]));
+    }
+    // 3. Collaborative text edit (barrier) + 10 more property writes
+    replica.commit(replica.doc.editLabel("s1", { index: 0, deleteCount: 0, insert: "hi" }));
+    for (let i = 1; i <= 10; i++) {
+      replica.commit(replica.doc.updateShapes([{ id: "s1", patch: { fill: i } }]));
+    }
+    await replica.flush();
+    expect(replica.sync.pending).toBe(212);
+
+    const replacements = replica.sync.coalesceOutbox();
+    await replica.flush();
+
+    // 200 drags -> 1, 10 fill updates -> 1; plus 2 barriers = 4 outbox items total
+    expect(replacements).toHaveLength(2);
+    expect(replica.sync.pending).toBe(4);
+    expect(replica.sync.stats.coalescedItems).toBe(208);
+    expect(replica.sync.stats.coalescedBytesSaved).toBeGreaterThan(10_000);
+
+    // Reload from IndexedDB: verifies old outbox records were deleted and merged items persisted atomically
+    locks.releaseAll();
+    const reloaded = await openReplica(await browser.open(), locks);
+    expect(reloaded.sync.pending).toBe(4);
+    expect(reloaded.doc.shape("s1")).toMatchObject({ x: 400, y: 200, fill: 10, label: "hi" });
+  });
 });

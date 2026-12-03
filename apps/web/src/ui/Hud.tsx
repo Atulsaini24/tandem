@@ -45,6 +45,11 @@ function BenchCard({ result }: { result: BenchResult }) {
         <Stat label="Worst frame" value={`${result.worstFrameMs} ms`} />
         <Stat label="Frames > 20ms" value={`${result.slowFrames} / ${result.frames}`} />
         <Stat label="Shapes" value={result.shapes.toLocaleString()} />
+        {result.visibleShapes !== undefined && <Stat label="Culled visible" value={result.visibleShapes.toLocaleString()} />}
+        {result.renderP95Ms !== undefined && <Stat label="Render p95" value={`${result.renderP95Ms} ms`} />}
+        {result.sceneP95Ms !== undefined && <Stat label="Scene / R-Tree p95" value={`${result.sceneP95Ms} ms`} />}
+        {result.workerP95Ms !== undefined && <Stat label="Worker CRDT p95" value={`${result.workerP95Ms} ms`} />}
+        {result.hitTestUs !== undefined && <Stat label="Hit-test (avg)" value={`${result.hitTestUs} µs`} />}
         <Stat label="Moved / frame" value={result.movedPerFrame.toLocaleString()} />
       </div>
     </motion.div>

@@ -120,13 +120,16 @@ describe("delta codec", () => {
     expect(() => decodeDelta(forged)).toThrow(DecodeError);
   });
 
-  it("round-trips FugueText deltas inside DocDelta", () => {
+  it("round-trips FugueText deltas with Peritext marks inside DocDelta", () => {
     const doc = new CanvasDocument("alice");
     doc.createShapes([{ id: "note", props: { kind: "rect", x: 0, y: 0, w: 100, h: 100, fill: 0xffffff } }]);
-    const delta = doc.editLabel("note", { index: 0, deleteCount: 0, insert: "Hi 👋" });
-    const bytes = encodeDelta(delta);
-    const decoded = decodeDelta(bytes);
-    expect(decoded.texts).toEqual(delta.texts);
+    const d1 = doc.editLabel("note", { index: 0, deleteCount: 0, insert: "Hi 👋 bold" });
+    const d2 = doc.formatLabel("note", 5, 9, "bold", true);
+    for (const delta of [d1, d2]) {
+      const bytes = encodeDelta(delta);
+      const decoded = decodeDelta(bytes);
+      expect(decoded.texts).toEqual(delta.texts);
+    }
   });
 });
 

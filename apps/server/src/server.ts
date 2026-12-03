@@ -4,10 +4,12 @@ import { CanvasDocument } from "@canvas/doc";
 import {
   DecodeError,
   PROTOCOL_VERSION,
+  VersionVector,
   decodeClientMessage,
   decodeDelta,
   encodeDelta,
   encodeServerMessage,
+  isEncryptedDelta,
   textAuthorReplicasOf,
   timestampsOf,
   type ClientMessage,
@@ -48,6 +50,10 @@ export interface SyncServerOptions {
   readonly snapshotMinGap?: number;
   /** Evict an idle room (and unsubscribe from the bus) this many ms after its last client leaves. */
   readonly roomIdleMs?: number;
+  /** How long a device lease stays active while offline before GC may advance past it. */
+  readonly leaseTtlMs?: number;
+  /** Run GC on every open document this often (ms). Off when unset. */
+  readonly gcIntervalMs?: number;
 }
 
 export interface SyncStats {
@@ -65,11 +71,20 @@ export interface SyncStats {
   batches: number;
 }
 
+export interface GcRunResult {
+  readonly compactedAt: number;
+  readonly treeOpsCollected: number;
+  readonly tombstonesCollected: number;
+  readonly shapesPurged: number;
+}
+
 export interface SyncServer {
   readonly port: number;
   readonly stats: SyncStats;
   /** Number of active rooms currently loaded in memory. */
   roomCount(): number;
+  /** Run causal-stability GC for `docId` across active device leases. */
+  runGc(docId: string): Promise<GcRunResult>;
   /** Ordering diagnostics summed over rooms: deltas that arrived out of order, gaps filled from the store. */
   ordering(): { outOfOrder: number; gapFills: number };
   close(): Promise<void>;
@@ -142,6 +157,7 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
   const snapshotEvery = options.snapshotEvery ?? 500;
   const snapshotMinGap = options.snapshotMinGap ?? 50;
   const roomIdleMs = options.roomIdleMs ?? 30_000;
+  const leaseTtlMs = options.leaseTtlMs ?? 7 * 24 * 3600 * 1000;
   const stats: SyncStats = {
     connections: 0,
     pushes: 0,
@@ -220,6 +236,26 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
       reply(200, { auth: true, token: signToken(authSecret, { doc: docId, sub: `${claims.sub}/share`, role, exp }) });
     });
   }
+  // The GC coordinator: compact every open document on a timer (one at a time, each inside
+  // its room queue, so it never races deliveries).
+  let gcRunning = false;
+  const gcTimer = options.gcIntervalMs
+    ? setInterval(() => {
+        if (gcRunning) return;
+        gcRunning = true;
+        void (async () => {
+          for (const docId of [...rooms.keys()]) {
+            try {
+              await runGc(docId);
+            } catch (error) {
+              console.error(`gc ${docId}:`, error);
+            }
+          }
+        })().finally(() => (gcRunning = false));
+      }, options.gcIntervalMs)
+    : undefined;
+  gcTimer?.unref();
+
   const wss = new WebSocketServer({ server: http, maxPayload: options.maxPayloadBytes ?? 16 * 1024 * 1024 });
 
   // --- rooms + bus ---------------------------------------------------------
@@ -238,7 +274,14 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
       }
       case "leave": {
         room.remotePresence.delete(message.clientId);
+        room.remoteRoles.delete(message.clientId);
         const relay = encodeServerMessage({ type: "leave", clientId: message.clientId });
+        for (const client of room.clients) client.sendRaw(relay);
+        return;
+      }
+      case "role": {
+        room.remoteRoles.set(message.clientId, message.readOnly);
+        const relay = encodeServerMessage({ type: "peerRole", clientId: message.clientId, readOnly: message.readOnly });
         for (const client of room.clients) client.sendRaw(relay);
         return;
       }
@@ -249,6 +292,7 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
       }
       case "who":
         for (const client of room.clients) {
+          bus?.publish(room.docId, { kind: "role", clientId: client.clientId, readOnly: client.role === "viewer" });
           if (client.presence) bus?.publish(room.docId, { kind: "presence", clientId: client.clientId, payload: client.presence });
         }
     }
@@ -317,12 +361,39 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
     // Inside the room queue: backlog up to `delivered`, then join the ordered stream.
     // Nothing can be delivered in between, so the client neither misses nor repeats a seq.
     void room.run(async () => {
+      // Is this an encrypted board? The log says so (its newest delta is either ciphertext
+      // or not), not whoever happens to connect first after a restart or eviction.
+      if (!room.privacyKnown) {
+        const head = await store.head(room.docId);
+        const [latest] = head > 0 ? await store.readSince(room.docId, head - 1, head) : [];
+        if (latest) {
+          room.isPrivate = isEncryptedDelta(latest.delta);
+          room.privacyKnown = true;
+        }
+      }
+      if (message.privateBoard && !room.isPrivate) {
+        if (room.privacyKnown || room.clients.size > 0) {
+          conn.room = undefined;
+          return conn.reject("this board is not encrypted: open it with its normal link");
+        }
+        room.isPrivate = true;
+      } else if (!message.privateBoard && room.isPrivate) {
+        conn.room = undefined;
+        return conn.reject("this is an encrypted private board: open it with its full link, including the #k= key");
+      }
+      const gcFloor = await store.gcFloor(room.docId);
+      const existingLease = await store.getLease(room.docId, conn.clientId);
+      const expired = message.since > 0 && (message.since < gcFloor || (existingLease !== undefined && existingLease.expiresAt <= now()));
       let from = message.since;
-      // Far behind (or brand new)? Send the latest snapshot as one big delta, then only
+      if (expired) {
+        conn.send({ type: "resetRequired", head: room.delivered });
+        from = 0;
+      }
+      // Far behind (or brand new, or lease expired)? Send the latest snapshot as one big delta, then only
       // the tail after it. A snapshot is just the merge of everything up to its seq, so to
       // the client it's an ordinary (idempotent) delta with serverSeq = snapshot.seq.
       const snapshot = await store.snapshot(room.docId, room.delivered);
-      if (snapshot && snapshot.seq - message.since >= snapshotMinGap) {
+      if (snapshot && (expired || snapshot.seq - from >= snapshotMinGap)) {
         conn.send({ type: "delta", serverSeq: snapshot.seq, delta: snapshot.state });
         stats.snapshotsSent += 1;
         from = snapshot.seq;
@@ -332,13 +403,21 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
           conn.send({ type: "delta", serverSeq: entry.seq, delta: entry.delta });
         }
       }
+      await recordLease(room.docId, conn.clientId, room.delivered);
       room.clients.add(conn);
-      conn.send({ type: "welcome", head: room.delivered, readOnly: conn.role === "viewer" });
-      // Who's already here, on this instance and on others.
+      const joinReadOnly = conn.role === "viewer";
+      conn.send({ type: "welcome", head: room.delivered, readOnly: joinReadOnly });
+      // Attest everyone's role to the joiner, and broadcast the joiner's role to everyone else.
+      const joinRoleMsg = encodeServerMessage({ type: "peerRole", clientId: conn.clientId, readOnly: joinReadOnly });
       for (const other of room.clients) {
-        if (other !== conn && other.presence) conn.send({ type: "presence", clientId: other.clientId, payload: other.presence });
+        if (other === conn) continue;
+        conn.send({ type: "peerRole", clientId: other.clientId, readOnly: other.role === "viewer" });
+        other.sendRaw(joinRoleMsg);
+        if (other.presence) conn.send({ type: "presence", clientId: other.clientId, payload: other.presence });
       }
+      for (const [clientId, readOnly] of room.remoteRoles) conn.send({ type: "peerRole", clientId, readOnly });
       for (const [clientId, payload] of room.remotePresence) conn.send({ type: "presence", clientId, payload });
+      bus?.publish(room.docId, { kind: "role", clientId: conn.clientId, readOnly: joinReadOnly });
     });
   }
 
@@ -383,7 +462,7 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
     if (!room) return;
     room.clients.delete(conn);
     if (room.clients.size === 0) scheduleEviction(room);
-    if (!conn.presence) return;
+    if (!conn.clientId) return;
     const relay = encodeServerMessage({ type: "leave", clientId: conn.clientId });
     for (const other of room.clients) other.sendRaw(relay);
     bus?.publish(room.docId, { kind: "leave", clientId: conn.clientId });
@@ -391,6 +470,9 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
 
   /** Validate untrusted bytes before they reach the log. Returns an error message or undefined. */
   function validate(conn: Connection, deltaBytes: Uint8Array): string | undefined {
+    if (conn.room?.isPrivate) {
+      return isEncryptedDelta(deltaBytes) ? undefined : "expected encrypted TE2E delta";
+    }
     let decoded;
     try {
       decoded = decodeDelta(deltaBytes);
@@ -480,12 +562,103 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
       stats.pushes += 1;
       bus?.publish(room.docId, { kind: "delta", seq: result, delta: item.delta });
       room.offer(result, item.delta, { client: item.conn, clientSeq: item.clientSeq });
-      if (result % snapshotEvery === 0) snapshotAt = result;
+      if (result % snapshotEvery === 0 && !room.isPrivate) snapshotAt = result;
     });
     if (snapshotAt !== undefined) {
       await store.putSnapshot(room.docId, { seq: snapshotAt, state: await stateAt(room.docId, snapshotAt) });
       stats.snapshotsWritten += 1;
     }
+    // Only advance leases for clients in this batch who pushed/acked; offline or other clients
+    // keep their last-known cursor until they ACK or reconnect.
+    const batchClients = new Map<string, number>();
+    results.forEach((result, i) => {
+      const item = batch[i];
+      if (item && typeof result === "number") {
+        batchClients.set(item.conn.clientId, Math.max(batchClients.get(item.conn.clientId) ?? 0, result));
+      }
+    });
+    for (const [clientId, seq] of batchClients) {
+      await recordLease(room.docId, clientId, seq);
+    }
+  }
+
+  async function vectorAt(docId: string, seq: number): Promise<VersionVector> {
+    const vv = new VersionVector();
+    if (seq <= 0 || rooms.get(docId)?.isPrivate) return vv;
+    const snapshot = await store.snapshot(docId, seq);
+    if (snapshot) {
+      for (const ts of timestampsOf(decodeDelta(snapshot.state))) vv.observe(ts);
+    }
+    for (const entry of await store.readSince(docId, snapshot?.seq ?? 0, seq)) {
+      for (const ts of timestampsOf(decodeDelta(entry.delta))) vv.observe(ts);
+    }
+    return vv;
+  }
+
+  async function recordLease(docId: string, clientId: string, cursor: number): Promise<void> {
+    if (!clientId) return;
+    const vv = await vectorAt(docId, cursor);
+    await store.upsertLease({
+      docId,
+      clientId,
+      cursor,
+      vector: [...vv.entries],
+      expiresAt: now() + leaseTtlMs,
+    });
+  }
+
+  /** Is this an encrypted board? Known rooms say so; otherwise the stored log does. */
+  async function isPrivateDoc(docId: string): Promise<boolean> {
+    const room = rooms.get(docId);
+    if (room?.privacyKnown || room?.isPrivate) return room.isPrivate;
+    const head = await store.head(docId);
+    const [latest] = head > 0 ? await store.readSince(docId, head - 1, head) : [];
+    return latest ? isEncryptedDelta(latest.delta) : false;
+  }
+
+  async function runGc(docId: string): Promise<GcRunResult> {
+    const room = rooms.get(docId);
+    // The server can't read an encrypted board, so it can't compact it either.
+    if (await isPrivateDoc(docId)) {
+      return { compactedAt: await store.gcFloor(docId), treeOpsCollected: 0, tombstonesCollected: 0, shapesPurged: 0 };
+    }
+    const task = async (): Promise<GcRunResult> => {
+      // Refresh leases for currently connected clients before evaluating the horizon.
+      if (room) {
+        for (const client of room.clients) {
+          await recordLease(docId, client.clientId, room.delivered);
+        }
+      }
+      const active = await store.activeLeases(docId, now());
+      if (active.length === 0) {
+        return { compactedAt: await store.gcFloor(docId), treeOpsCollected: 0, tombstonesCollected: 0, shapesPurged: 0 };
+      }
+      const minCursor = Math.min(...active.map((l) => l.cursor));
+      if (minCursor <= 0) {
+        return { compactedAt: 0, treeOpsCollected: 0, tombstonesCollected: 0, shapesPurged: 0 };
+      }
+      const horizon = VersionVector.stableHorizon(active.map((l) => new VersionVector(l.vector)));
+      const doc = new CanvasDocument("server-gc");
+      const snapshot = await store.snapshot(docId, minCursor);
+      if (snapshot) doc.merge(decodeDelta(snapshot.state));
+      for (const entry of await store.readSince(docId, snapshot?.seq ?? 0, minCursor)) {
+        doc.merge(decodeDelta(entry.delta));
+      }
+      const gcStats = doc.gc(horizon);
+      await store.putSnapshot(docId, { seq: minCursor, state: encodeDelta(doc.state) });
+      await store.setGcFloor(docId, minCursor);
+      stats.snapshotsWritten += 1;
+      return { compactedAt: minCursor, ...gcStats };
+    };
+
+    if (room) {
+      let res: GcRunResult = { compactedAt: 0, treeOpsCollected: 0, tombstonesCollected: 0, shapesPurged: 0 };
+      await room.run(async () => {
+        res = await task();
+      });
+      return res;
+    }
+    return task();
   }
 
   /**
@@ -503,6 +676,10 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
   function history(conn: Connection, message: Extract<ClientMessage, { type: "history" }>): void {
     const room = conn.room;
     if (!room) return conn.reject("history before hello");
+    if (room.isPrivate) {
+      conn.send({ type: "error", fatal: false, message: "history is disabled on private encrypted boards" });
+      return;
+    }
     if (!conn.historyBucket.take()) {
       stats.rateLimited += 1;
       return; // the client's request fails when it disconnects/retries; the UI asks again
@@ -550,12 +727,14 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
     port,
     stats,
     roomCount: () => rooms.size,
+    runGc,
     ordering: () =>
       [...rooms.values()].reduce(
         (sum, room) => ({ outOfOrder: sum.outOfOrder + room.stats.outOfOrder, gapFills: sum.gapFills + room.stats.gapFills }),
         { outOfOrder: 0, gapFills: 0 },
       ),
     close: async () => {
+      clearInterval(gcTimer);
       for (const timer of idleTimers.values()) clearTimeout(timer);
       idleTimers.clear();
       for (const client of wss.clients) client.terminate();

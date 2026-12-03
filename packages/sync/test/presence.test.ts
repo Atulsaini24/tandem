@@ -17,6 +17,7 @@ const presenceArb: fc.Arbitrary<Presence> = fc.record({
         spotlight: fc.constant(true),
         laser: fc.constant(true),
         call: fc.constant(true),
+        caret: fc.record({ shapeId: fc.uuid(), replica: fc.string({ maxLength: 16 }), counter: fc.nat({ max: 10_000 }) }),
       },
       { requiredKeys: [] },
     )

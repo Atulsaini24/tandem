@@ -6,6 +6,8 @@ export interface Peer {
   presence: Presence;
   /** Where the cursor is drawn: eases toward presence.cursor every frame. */
   shown: Point | null;
+  /** Their text caret as an index into presence.caret.shapeId's label, resolved here. */
+  caretIndex?: number | undefined;
 }
 
 /**

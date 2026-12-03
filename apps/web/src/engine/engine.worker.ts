@@ -10,6 +10,7 @@
  *   history       server state at seq N → shapes to UI (read-only preview)
  */
 import { CanvasDocument, META_ID, touchedIds, type DocDelta, type ShapeView } from "@canvas/doc";
+import type { PeerTransport, Presence } from "@canvas/sync";
 import { LocalStore, OfflineReplica } from "@canvas/sync/offline";
 import type { EditCommand, EngineCommand, EngineEvent, PatchEvent } from "./protocol";
 
@@ -23,6 +24,22 @@ let ready: Promise<OfflineReplica | undefined> = Promise.resolve(undefined);
 let lastSeq = 0;
 /** The most recently fetched history version, so "restore" uses exactly what was previewed. */
 let lastVersion: { at: number; shapes: readonly ShapeView[] } | undefined;
+let onP2pIn: ((fromClientId: string, bytes: Uint8Array) => void) | undefined;
+
+const workerPeerTransport: PeerTransport = {
+  broadcast(bytes: Uint8Array): void {
+    scope.postMessage({ type: "p2pOut", bytes });
+  },
+  onDelta(handler): () => void {
+    onP2pIn = handler;
+    return () => {
+      if (onP2pIn === handler) onP2pIn = undefined;
+    };
+  },
+  close(): void {
+    onP2pIn = undefined;
+  },
+};
 
 function patchFor(doc: CanvasDocument, seq: number, delta: DocDelta, started: number, remote: boolean): PatchEvent {
   const upserts = [];
@@ -60,6 +77,8 @@ async function edit(replica: OfflineReplica, command: EditCommand): Promise<DocD
       return doc.updateShapes(command.updates, options);
     case "editText":
       return doc.setLabelText(command.id, command.nextText, options);
+    case "formatText":
+      return doc.formatLabel(command.id, command.startIndex, command.endIndex, command.mark, command.active);
     case "delete":
       return doc.deleteShapes(command.ids, options);
     case "front":
@@ -95,7 +114,7 @@ async function edit(replica: OfflineReplica, command: EditCommand): Promise<DocD
   }
 }
 
-async function open(url: string, docId: string, online: boolean, token: string | undefined): Promise<OfflineReplica> {
+async function open(url: string, docId: string, online: boolean, token: string | undefined, encryptionKey: string | undefined): Promise<OfflineReplica> {
   let storage: LocalStore | undefined;
   try {
     storage = await LocalStore.open();
@@ -108,10 +127,20 @@ async function open(url: string, docId: string, online: boolean, token: string |
     docId,
     ...(storage ? { storage } : {}),
     ...(token ? { token } : {}),
-    onRemote: (delta) => scope.postMessage(patchFor(replica.doc, lastSeq, delta, performance.now(), true)),
+    ...(encryptionKey ? { encryptionKey } : {}),
+    onRemote: (delta) => {
+      scope.postMessage(patchFor(replica.doc, lastSeq, delta, performance.now(), true));
+      refreshCarets(replica);
+    },
     onState: (state) => scope.postMessage({ type: "sync", ...state }),
-    onPresence: (clientId, presence) => scope.postMessage({ type: "presence", clientId, presence }),
+    onPresence: (clientId, presence) => {
+      if (presence?.caret) remoteCarets.set(clientId, presence);
+      else remoteCarets.delete(clientId);
+      postPresence(replica, clientId, presence);
+    },
     onSignal: (from, data) => scope.postMessage({ type: "signal", from, data }),
+    peerTransport: workerPeerTransport,
+    onPeerRole: (clientId, readOnly) => scope.postMessage({ type: "peerRole", clientId, readOnly }),
   });
 
   const shapes = replica.doc.shapes();
@@ -130,11 +159,47 @@ async function open(url: string, docId: string, online: boolean, token: string |
   return replica;
 }
 
+// --- live text carets -------------------------------------------------------------
+// Carets travel as CharId anchors (the character just before the caret), never as raw
+// indexes: an index goes stale the moment someone types earlier in the text.
+let lastPresence: Presence | undefined;
+let myCaret: { shapeId: string; index: number } | undefined;
+const remoteCarets = new Map<string, Presence>();
+const shownCaret = new Map<string, number>();
+
+function sendPresence(replica: OfflineReplica): void {
+  if (!lastPresence) return;
+  if (!myCaret) return replica.setPresence(lastPresence);
+  const anchor = replica.doc.anchorAtLabel(myCaret.shapeId, myCaret.index);
+  replica.setPresence({ ...lastPresence, caret: { shapeId: myCaret.shapeId, replica: anchor?.replica ?? "", counter: anchor?.counter ?? 0 } });
+}
+
+function caretIndexOf(replica: OfflineReplica, presence: Presence): number | undefined {
+  const c = presence.caret;
+  if (!c) return undefined;
+  return replica.doc.indexOfLabelAnchor(c.shapeId, c.replica === "" ? null : { replica: c.replica, counter: c.counter });
+}
+
+function postPresence(replica: OfflineReplica, clientId: string, presence: Presence | null): void {
+  const caretIndex = presence ? caretIndexOf(replica, presence) : undefined;
+  if (caretIndex === undefined) shownCaret.delete(clientId);
+  else shownCaret.set(clientId, caretIndex);
+  scope.postMessage(caretIndex === undefined ? { type: "presence", clientId, presence } : { type: "presence", clientId, presence, caretIndex });
+}
+
+/** After any edit, re-resolve everyone's caret and re-send the ones that moved. */
+function refreshCarets(replica: OfflineReplica): void {
+  for (const [clientId, presence] of remoteCarets) {
+    if (caretIndexOf(replica, presence) !== shownCaret.get(clientId)) postPresence(replica, clientId, presence);
+  }
+  // My own anchor is fine as it is; my index may have shifted, but the main thread keeps it.
+}
+
 scope.addEventListener("message", (event) => {
   const command = event.data;
   switch (command.type) {
     case "connect":
-      ready = open(command.url, command.docId, command.online, command.token).catch((error: unknown) => {
+      ready = open(command.url, command.docId, command.online, command.token, command.encryptionKey).catch((error: unknown) => {
         console.error("failed to open document", error);
         return undefined;
       });
@@ -143,10 +208,18 @@ scope.addEventListener("message", (event) => {
       void ready.then((replica) => (command.online ? replica?.start() : replica?.stop()));
       return;
     case "presence":
-      void ready.then((replica) => replica?.setPresence(command.presence));
+      lastPresence = command.presence;
+      void ready.then((replica) => replica && sendPresence(replica));
+      return;
+    case "caret":
+      myCaret = command.index === null ? undefined : { shapeId: command.shapeId, index: command.index };
+      void ready.then((replica) => replica && sendPresence(replica));
       return;
     case "signal":
       void ready.then((replica) => replica?.signal(command.to, command.data));
+      return;
+    case "p2pIn":
+      onP2pIn?.(command.from, command.bytes);
       return;
     case "history":
       void ready.then(async (replica) => {
@@ -173,6 +246,7 @@ scope.addEventListener("message", (event) => {
           lastSeq = command_.seq;
           if (delta) {
             scope.postMessage(patchFor(replica.doc, command_.seq, delta, started, false));
+            refreshCarets(replica);
             replica.commit(delta);
           }
           if (command_.type !== "undo" && command_.type !== "redo" && command_.type !== "restore" && command_.type !== "title" && command_.type !== "meta" && command_.type !== "vote" && command_.type !== "reply") {

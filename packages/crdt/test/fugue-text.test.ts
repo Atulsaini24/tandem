@@ -283,3 +283,52 @@ describe("FugueText convergence", () => {
     FUZZ_TIMEOUT_MS,
   );
 });
+
+describe("CharId-anchored carets & Peritext rich-text marks", () => {
+  it("anchored carets track logical position across remote inserts and deletions", () => {
+    const alice = new FugueText("alice");
+    const bob = new FugueText("bob");
+    bob.merge(alice.insert(0, "world"));
+
+    // Bob puts his caret before 'r' (index 2 -> anchored to 'o')
+    const anchor = bob.anchorAt(2);
+    expect(anchor).not.toBeNull();
+
+    // Alice inserts "Hello " at index 0 -> shifts string by +6 characters
+    bob.merge(alice.insert(0, "Hello "));
+    expect(bob.toString()).toBe("Hello world");
+    expect(bob.indexOfAnchor(anchor)).toBe(8); // 'Hello wo' = 8 -> still right before 'r'!
+
+    // Even if 'o' itself is deleted, the tombstone keeps the anchor at index 7 (right before 'r')
+    bob.merge(alice.delete(7, 1));
+    expect(bob.toString()).toBe("Hello wrld");
+    expect(bob.indexOfAnchor(anchor)).toBe(7);
+
+    // Unknown anchor falls back safely to 0
+    expect(bob.indexOfAnchor({ replica: "ghost", counter: 999 })).toBe(0);
+  });
+
+  it("Peritext marks survive concurrent inserts inside formatted range and converge under HLC precedence", () => {
+    const alice = new FugueText("alice");
+    const bob = new FugueText("bob");
+    bob.merge(alice.insert(0, "Hello world"));
+
+    // Alice bolds "world" [6..11); Bob inserts "big " at the boundary (6) and "!" inside "world" (10 -> between l and d)
+    const mAlice = alice.format(6, 11, "bold", true, { wall: 100, counter: 0, replica: "alice" });
+    const insBob1 = bob.insert(6, "big ");
+    const insBob2 = bob.insert(14, "!");
+    const mBob = bob.format(0, 5, "italic", true, { wall: 110, counter: 0, replica: "bob" });
+
+    alice.merge(insBob1);
+    alice.merge(insBob2);
+    alice.merge(mBob);
+    bob.merge(mAlice);
+
+    expect(alice.spans()).toEqual(bob.spans());
+    expect(alice.spans()).toEqual([
+      { text: "Hello", italic: true },
+      { text: " big " },
+      { text: "worl!d", bold: true },
+    ]);
+  });
+});

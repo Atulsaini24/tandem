@@ -136,5 +136,30 @@ for (const backend of backends) {
       expect((await second.readSince(doc, 0))[0]?.delta).toEqual(bytes(42));
       expect(await second.append(doc, "c", 1, bytes(42))).toBe("duplicate");
     });
+
+    it("tracks device leases, active lease filtering, and monotonic gcFloor", async () => {
+      const store = await backend.open();
+      const doc = docId("leases");
+      expect(await store.gcFloor(doc)).toBe(0);
+      await store.upsertLease({
+        docId: doc,
+        clientId: "a",
+        cursor: 5,
+        vector: [["a", { wall: 100, counter: 0 }]],
+        expiresAt: 1_000,
+      });
+      await store.upsertLease({
+        docId: doc,
+        clientId: "b",
+        cursor: 12,
+        vector: [["b", { wall: 200, counter: 1 }]],
+        expiresAt: 500,
+      });
+      expect((await store.getLease(doc, "a"))?.cursor).toBe(5);
+      expect((await store.activeLeases(doc, 600)).map((l) => l.clientId)).toEqual(["a"]);
+      await store.setGcFloor(doc, 10);
+      await store.setGcFloor(doc, 4); // monotonic: never goes backwards
+      expect(await store.gcFloor(doc)).toBe(10);
+    });
   });
 }

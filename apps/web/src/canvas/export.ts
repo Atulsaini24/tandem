@@ -1,4 +1,4 @@
-import type { ShapeView } from "@canvas/doc";
+import type { ShapeView, TextSpan } from "@canvas/doc";
 import { FRAME_TITLE_H, arrowEnds, boundsOf, center, pathPoints, visualBounds, type Lookup, type Rect } from "./geometry";
 import { CHART_THEMES, chartSvg, parseChart, sceneCardSvg } from "./charts";
 import { parseSlide, slideSvg } from "./slides";
@@ -56,6 +56,59 @@ function textBlock(lines: readonly string[], x: number, y: number, size: number,
     .join("")}</text>`;
 }
 
+function richTextBlock(spans: readonly TextSpan[], maxWidth: number, x: number, y: number, size: number, lineHeight: number, color: number, baseWeight: number, anchor: "start" | "middle" = "start"): string {
+  // Flatten spans into lines preserving per-run styles across line breaks and word wraps.
+  type StyledRun = { text: string; bold?: boolean; italic?: boolean; code?: boolean };
+  const lines: StyledRun[][] = [[]];
+  let lineWidth = 0;
+  const baseFont = `${baseWeight} ${size}px ${FONT}`;
+
+  for (const sp of spans) {
+    const parts = sp.text.split("\n");
+    for (let p = 0; p < parts.length; p++) {
+      if (p > 0) {
+        lines.push([]);
+        lineWidth = 0;
+      }
+      const part = parts[p] ?? "";
+      for (const token of part.split(/(\s+)/)) {
+        if (!token) continue;
+        const w = measure(token, baseFont);
+        const curLine = lines[lines.length - 1];
+        if (curLine && curLine.length > 0 && lineWidth + w > maxWidth && token.trim() !== "") {
+          lines.push([]);
+          lineWidth = 0;
+        }
+        const target = lines[lines.length - 1];
+        if (target) {
+          target.push({
+            text: token,
+            ...(sp.bold ? { bold: true } : {}),
+            ...(sp.italic ? { italic: true } : {}),
+            ...(sp.code ? { code: true } : {}),
+          });
+          lineWidth += w;
+        }
+      }
+    }
+  }
+
+  return `<text x="${n(x)}" y="${n(y)}" font-family="${FONT}" font-size="${size}" font-weight="${baseWeight}" fill="${hex(color)}" text-anchor="${anchor}">${lines
+    .map((runs, i) => {
+      const inner = runs
+        .map((r) => {
+          const attrs: string[] = [];
+          if (r.bold) attrs.push('font-weight="800"');
+          if (r.italic) attrs.push('font-style="italic"');
+          if (r.code) attrs.push('font-family="ui-monospace, monospace"');
+          return attrs.length > 0 ? `<tspan ${attrs.join(" ")}>${esc(r.text)}</tspan>` : esc(r.text);
+        })
+        .join("");
+      return `<tspan x="${n(x)}" dy="${i === 0 ? size : lineHeight}">${inner || " "}</tspan>`;
+    })
+    .join("")}</text>`;
+}
+
 function shapeSvg(s: ShapeView, lookup: Lookup, theme: CanvasTheme, withText: boolean): string {
   const fill = hex(displayFill(s.fill, theme));
   const c = center(s);
@@ -65,7 +118,11 @@ function shapeSvg(s: ShapeView, lookup: Lookup, theme: CanvasTheme, withText: bo
   switch (s.kind) {
     case "rect": {
       const body = `<rect x="${n(s.x)}" y="${n(s.y)}" width="${n(s.w)}" height="${n(s.h)}" rx="${Math.min(9, s.w / 4, s.h / 4)}" fill="${fill}"/>`;
-      const text = label ? textBlock(wrap(label, s.w - 22, `600 15px ${FONT}`), s.x + 11, s.y + 8, 15, 19, textColor, 600) : "";
+      const text = label
+        ? s.spans?.length
+          ? richTextBlock(s.spans, s.w - 22, s.x + 11, s.y + 8, 15, 19, textColor, 600)
+          : textBlock(wrap(label, s.w - 22, `600 15px ${FONT}`), s.x + 11, s.y + 8, 15, 19, textColor, 600)
+        : "";
       return `<g${rot}>${body}${text}</g>`;
     }
     case "ellipse":
@@ -76,8 +133,11 @@ function shapeSvg(s: ShapeView, lookup: Lookup, theme: CanvasTheme, withText: bo
           : `<polygon points="${n(c.x)},${n(s.y)} ${n(s.x + s.w)},${n(c.y)} ${n(c.x)},${n(s.y + s.h)} ${n(s.x)},${n(c.y)}" fill="${fill}"/>`;
       let text = "";
       if (label) {
-        const lines = wrap(label, s.w * (s.kind === "diamond" ? 0.6 : 0.72) - 8, `600 15px ${FONT}`);
-        text = textBlock(lines, c.x, c.y - (lines.length * 19) / 2 - 3, 15, 19, textColor, 600, "middle");
+        const w = s.w * (s.kind === "diamond" ? 0.6 : 0.72) - 8;
+        const lines = wrap(label, w, `600 15px ${FONT}`);
+        text = s.spans?.length
+          ? richTextBlock(s.spans, w, c.x, c.y - (lines.length * 19) / 2 - 3, 15, 19, textColor, 600, "middle")
+          : textBlock(lines, c.x, c.y - (lines.length * 19) / 2 - 3, 15, 19, textColor, 600, "middle");
       }
       return `<g${rot}>${body}${text}</g>`;
     }
@@ -87,7 +147,9 @@ function shapeSvg(s: ShapeView, lookup: Lookup, theme: CanvasTheme, withText: bo
       return `<g${rot}>${body}${title}</g>`;
     }
     case "text":
-      return label ? `<g${rot}>${textBlock(wrap(label, s.w - 4, `700 24px ${FONT}`), s.x + 2, s.y, 24, 30, theme.ink, 700)}</g>` : "";
+      return label
+        ? `<g${rot}>${s.spans?.length ? richTextBlock(s.spans, s.w - 4, s.x + 2, s.y, 24, 30, theme.ink, 700) : textBlock(wrap(label, s.w - 4, `700 24px ${FONT}`), s.x + 2, s.y, 24, 30, theme.ink, 700)}</g>`
+        : "";
     case "path": {
       const pts = pathPoints(s);
       return `<polyline points="${pts.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="none" stroke="${hex(inkColor(s.fill, theme))}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>`;

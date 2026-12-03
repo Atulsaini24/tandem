@@ -1,3 +1,4 @@
+import { compareTimestamps, type Timestamp } from "./hlc.js";
 import type { ReplicaId } from "./types.js";
 
 /**
@@ -42,9 +43,29 @@ export interface TextInsert {
   readonly side: "left" | "right";
 }
 
+export type MarkType = "bold" | "italic" | "code";
+
+export interface TextMark {
+  readonly id: Timestamp;
+  readonly mark: MarkType;
+  readonly active: boolean;
+  /** Inclusive start character (null = start of text). */
+  readonly start: CharId | null;
+  /** Inclusive end character (null = end of text). */
+  readonly end: CharId | null;
+}
+
+export interface TextSpan {
+  readonly text: string;
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+  readonly code?: boolean;
+}
+
 export interface TextDelta {
   readonly inserts: readonly TextInsert[];
   readonly deletes: readonly CharId[];
+  readonly marks?: readonly TextMark[];
 }
 
 interface CharNode {
@@ -76,6 +97,7 @@ export class FugueText {
   readonly #pending = new Map<string, TextInsert[]>();
   readonly #pendingKeys = new Set<string>();
   readonly #deleted = new Map<string, CharId>();
+  readonly #marks = new Map<string, TextMark>();
   /** Cached keys of visible characters in document order. */
   #visible: string[] | undefined;
 
@@ -84,12 +106,13 @@ export class FugueText {
     if (state) this.merge(state);
   }
 
-  /** Full CRDT state: every insert (attached or pending) and every delete. */
+  /** Full CRDT state: every insert (attached or pending), every delete, and any marks. */
   get state(): TextDelta {
     const inserts: TextInsert[] = [];
     for (const node of this.#nodes.values()) if (node.data) inserts.push(node.data);
     for (const waiting of this.#pending.values()) inserts.push(...waiting);
-    return { inserts, deletes: [...this.#deleted.values()] };
+    const base: TextDelta = { inserts, deletes: [...this.#deleted.values()] };
+    return this.#marks.size > 0 ? { ...base, marks: [...this.#marks.values()] } : base;
   }
 
   get length(): number {
@@ -168,6 +191,122 @@ export class FugueText {
         this.#visible = undefined;
       }
     }
+    if (delta.marks) {
+      for (const mark of delta.marks) {
+        const mKey = `${mark.id.wall}:${mark.id.counter}:${mark.id.replica}`;
+        if (!this.#marks.has(mKey)) this.#marks.set(mKey, mark);
+      }
+    }
+  }
+
+  /**
+   * Stable CharId-anchored caret position: returns the CharId just before `index`
+   * (or `null` for index 0). Remote carets anchored this way never jump when someone
+   * else inserts or deletes characters earlier in the text.
+   */
+  anchorAt(index: number): CharId | null {
+    const clamped = Math.max(0, Math.min(this.length, index));
+    if (clamped === 0) return null;
+    const key = this.#visibleKeys()[clamped - 1];
+    return key ? (this.#nodes.get(key)?.data?.id ?? null) : null;
+  }
+
+  /**
+   * Resolve a CharId anchor back to a current visible index. If the anchored character
+   * was deleted (tombstone), lands cleanly right after its surviving position; if
+   * missing/unknown, falls back safely to 0.
+   */
+  indexOfAnchor(anchor: CharId | null): number {
+    if (anchor === null) return 0;
+    const targetKey = keyOf(anchor);
+    if (!this.#nodes.has(targetKey)) return 0;
+    let visibleCount = 0;
+    for (const key of this.#allKeys()) {
+      if (key !== ROOT_KEY && !this.#deleted.has(key)) visibleCount += 1;
+      if (key === targetKey) return visibleCount;
+    }
+    return 0;
+  }
+
+  /**
+   * Apply a Peritext-style formatting mark over `[startIndex, endIndex)` with HLC timestamp `ts`.
+   */
+  format(startIndex: number, endIndex: number, mark: MarkType, active: boolean, ts: Timestamp): TextDelta {
+    const len = this.length;
+    const s = Math.max(0, Math.min(len, startIndex));
+    const e = Math.max(s, Math.min(len, endIndex));
+    if (s === e) return { inserts: [], deletes: [] };
+    const startKey = this.#visibleKeys()[s];
+    const endKey = this.#visibleKeys()[e - 1];
+    const start = startKey ? (this.#nodes.get(startKey)?.data?.id ?? null) : null;
+    const end = endKey ? (this.#nodes.get(endKey)?.data?.id ?? null) : null;
+    const op: TextMark = { id: ts, mark, active, start, end };
+    const delta: TextDelta = { inserts: [], deletes: [], marks: [op] };
+    this.merge(delta);
+    return delta;
+  }
+
+  /** Rich-text runs resolved via Peritext HLC mark precedence. */
+  spans(): TextSpan[] {
+    if (this.length === 0) return [];
+    if (this.#marks.size === 0) return [{ text: this.toString() }];
+
+    const orderedMarks = [...this.#marks.values()].sort((a, b) => compareTimestamps(a.id, b.id));
+    const startKeys = orderedMarks.map((m) => (m.start ? keyOf(m.start) : ROOT_KEY));
+    const endKeys = orderedMarks.map((m) => (m.end ? keyOf(m.end) : null));
+    const activeFlags = orderedMarks.map((m, idx) => startKeys[idx] === ROOT_KEY && m.start === null);
+
+    const out: TextSpan[] = [];
+    let curText = "";
+    let curBold = false;
+    let curItalic = false;
+    let curCode = false;
+
+    const flush = (): void => {
+      if (!curText) return;
+      const span: TextSpan = {
+        text: curText,
+        ...(curBold ? { bold: true } : {}),
+        ...(curItalic ? { italic: true } : {}),
+        ...(curCode ? { code: true } : {}),
+      };
+      out.push(span);
+      curText = "";
+    };
+
+    for (const key of this.#allKeys()) {
+      for (let i = 0; i < orderedMarks.length; i++) {
+        if (startKeys[i] === key && orderedMarks[i]?.start !== null) activeFlags[i] = true;
+      }
+
+      if (key !== ROOT_KEY && !this.#deleted.has(key)) {
+        const ch = this.#nodes.get(key)?.data?.value ?? "";
+        let bold = false;
+        let italic = false;
+        let code = false;
+        for (let i = 0; i < orderedMarks.length; i++) {
+          if (!activeFlags[i]) continue;
+          const m = orderedMarks[i];
+          if (!m) continue;
+          if (m.mark === "bold") bold = m.active;
+          else if (m.mark === "italic") italic = m.active;
+          else if (m.mark === "code") code = m.active;
+        }
+        if (bold !== curBold || italic !== curItalic || code !== curCode) {
+          flush();
+          curBold = bold;
+          curItalic = italic;
+          curCode = code;
+        }
+        curText += ch;
+      }
+
+      for (let i = 0; i < orderedMarks.length; i++) {
+        if (endKeys[i] === key) activeFlags[i] = false;
+      }
+    }
+    flush();
+    return out;
   }
 
   #integrate(op: TextInsert): void {
@@ -213,6 +352,23 @@ export class FugueText {
       i--;
     }
     siblings.splice(i, 0, key);
+  }
+
+  /** Full document-order walk including tombstones (for stable anchors & Peritext marks). */
+  #allKeys(): string[] {
+    const out: string[] = [];
+    const stack: Array<{ key: string; emit: boolean }> = [{ key: ROOT_KEY, emit: false }];
+    for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+      if (top.emit) {
+        out.push(top.key);
+        continue;
+      }
+      const node = this.#node(top.key);
+      for (let i = node.right.length - 1; i >= 0; i--) stack.push({ key: node.right[i] ?? ROOT_KEY, emit: false });
+      stack.push({ key: top.key, emit: true });
+      for (let i = node.left.length - 1; i >= 0; i--) stack.push({ key: node.left[i] ?? ROOT_KEY, emit: false });
+    }
+    return out;
   }
 
   /** In-order walk (left subtree, node, right subtree), iterative to survive long documents. */

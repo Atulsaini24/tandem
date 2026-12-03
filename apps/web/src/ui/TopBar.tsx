@@ -7,6 +7,7 @@ import { Icon, IconButton, Logo, hexColor, initials, panel, spring } from "./kit
 import { ThemeToggle } from "./ThemeToggle";
 
 function describe(status: string, pending: number, wantOnline: boolean, readOnly: boolean, error?: string) {
+  if (error && /encrypted private board/.test(error)) return { label: "Needs the key", dot: "bg-bad", pulse: false };
   if (error) return { label: "Rejected", dot: "bg-bad", pulse: false };
   if (!wantOnline) return { label: pending > 0 ? `Offline · ${pending} queued` : "Offline", dot: "bg-muted", pulse: false };
   if (status === "online" && readOnly) return { label: "View only", dot: "bg-accent", pulse: false };

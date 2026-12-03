@@ -26,8 +26,11 @@ if (redisUrl && !databaseUrl) {
 
 const store: Store = databaseUrl ? await PostgresStore.connect(databaseUrl) : new MemoryStore();
 const bus: Bus | undefined = redisUrl ? await RedisBus.connect(redisUrl, instanceId) : undefined;
+// Compact open documents every 15 minutes by default (GC_INTERVAL_MS=0 turns it off).
+const gcIntervalMs = Number(process.env.GC_INTERVAL_MS ?? 15 * 60 * 1000);
 const server = await startSyncServer({
   port,
+  ...(gcIntervalMs > 0 ? { gcIntervalMs } : {}),
   store,
   ...(bus ? { bus } : {}),
   ...(authSecret ? { authSecret } : {}),

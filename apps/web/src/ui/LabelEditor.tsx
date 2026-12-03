@@ -30,6 +30,22 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
   const done = useRef(false);
   const live = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [, force] = useState(0);
+  const caretTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** Tell the others where my caret is (throttled; presence is latest-wins anyway). */
+  const reportCaret = (): void => {
+    clearTimeout(caretTimer.current);
+    caretTimer.current = setTimeout(() => {
+      const node = ref.current;
+      if (node && document.activeElement === node) editor.setCaret(id, node.selectionEnd ?? node.value.length);
+    }, 60);
+  };
+  useEffect(
+    () => () => {
+      clearTimeout(caretTimer.current);
+      editor.setCaret(id, null);
+    },
+    [editor, id],
+  );
 
   useLayoutEffect(() => {
     const node = ref.current;
@@ -134,8 +150,20 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
   const colors = tinted ? { backgroundColor: hex(displayFill(shape.fill, theme)), color: hex(labelColor(displayFill(shape.fill, theme))) } : {};
   const rotation = shape.kind === "comment" || shape.kind === "arrow" || shape.kind === "frame" ? 0 : (shape.rotation ?? 0);
   const minW = shape.kind === "arrow" ? 120 : 160;
+  const boxStyle = {
+    ...colors,
+    left: screen.x,
+    top: screen.y,
+    width: Math.max(minW / zoom, width),
+    height: Math.max((shape.kind === "frame" ? 26 : 44) / zoom, height),
+    transform: `scale(${zoom}) rotate(${rotation}rad)`,
+    transformOrigin: rotation ? `${width / 2}px ${height / 2}px` : "top left",
+    ...(rotation ? { transformOrigin: "center", left: screen.x + (width * zoom - width) / 2, top: screen.y + (height * zoom - height) / 2 } : {}),
+  };
+  const carets = editor.remoteCarets().filter((c) => c.shapeId === id);
 
   return (
+    <>
     <motion.textarea
       ref={ref}
       value={value}
@@ -149,11 +177,30 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
         clearTimeout(live.current);
         live.current = setTimeout(() => {
           if (next.trim()) editor.setLabel(id, next);
+          // Anchor the caret against the text the others now have.
+          reportCaret();
         }, LIVE_MS);
       }}
+      onSelect={reportCaret}
+      onKeyUp={reportCaret}
+      onClick={reportCaret}
       onBlur={() => finish(true)}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === "b" || e.key.toLowerCase() === "i" || e.key === "`")) {
+          e.preventDefault();
+          const node = ref.current;
+          if (node) {
+            const start = node.selectionStart ?? 0;
+            const end = node.selectionEnd ?? 0;
+            if (end > start) {
+              const mark = e.key.toLowerCase() === "b" ? "bold" : e.key.toLowerCase() === "i" ? "italic" : "code";
+              editor.setLabel(id, value);
+              editor.formatLabel(id, start, end, mark, true);
+            }
+          }
+          return;
+        }
         if (e.key === "Escape") finish(false);
         else if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
@@ -163,16 +210,87 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
       maxLength={500}
       aria-label="Shape text"
       className={`absolute z-20 resize-none text-ink shadow-[0_8px_24px_rgba(17,19,24,0.18)] outline-none ${style}`}
-      style={{
-        ...colors,
-        left: screen.x,
-        top: screen.y,
-        width: Math.max(minW / zoom, width),
-        height: Math.max((shape.kind === "frame" ? 26 : 44) / zoom, height),
-        transform: `scale(${zoom}) rotate(${rotation}rad)`,
-        transformOrigin: rotation ? `${width / 2}px ${height / 2}px` : "top left",
-        ...(rotation ? { transformOrigin: "center", left: screen.x + ((width * zoom) - width) / 2, top: screen.y + ((height * zoom) - height) / 2 } : {}),
-      }}
+      style={boxStyle}
     />
+    {carets.length > 0 && <CaretLayer value={value} carets={carets} className={style} style={boxStyle} />}
+    </>
+  );
+}
+
+const hexColor = (c: number): string => `#${c.toString(16).padStart(6, "0")}`;
+
+/**
+ * Other people's carets inside the open text box. A see-through copy of the textarea
+ * (same box, font, padding and wrapping) holds the text with a thin colored bar at each
+ * caret, so the bars sit exactly where the characters are.
+ */
+function CaretLayer({ value, carets, className, style }: { value: string; carets: ReturnType<Editor["remoteCarets"]>; className: string; style: React.CSSProperties }) {
+  const sorted = [...carets].sort((a, b) => a.index - b.index);
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  for (const c of sorted) {
+    const i = Math.max(0, Math.min(value.length, c.index));
+    parts.push(value.slice(at, i));
+    at = i;
+    parts.push(
+      <span key={c.clientId} className="relative inline-block h-[1.1em] w-0 align-text-bottom">
+        <span className="absolute -left-px bottom-0 top-0 w-[2px] animate-pulse rounded" style={{ background: hexColor(c.color) }} />
+        <span className="absolute -top-[15px] left-0 whitespace-nowrap rounded px-1 text-[9px] font-bold leading-[13px] text-white" style={{ background: hexColor(c.color) }}>
+          {c.name}
+        </span>
+      </span>,
+    );
+  }
+  parts.push(value.slice(at));
+  return (
+    <div
+      aria-hidden
+      className={`pointer-events-none absolute z-20 overflow-visible whitespace-pre-wrap break-words border-transparent !bg-transparent text-transparent ${className}`}
+      style={{ ...style, backgroundColor: "transparent", color: "transparent" }}
+    >
+      {parts}
+    </div>
+  );
+}
+
+/**
+ * While someone types in a shape I'm not editing, a small "name is typing" flag sits on
+ * the shape's corner (their exact caret shows once I open the text too).
+ */
+export function TypingFlags({ editor }: { editor: Editor | null }) {
+  const editing = useUiStore((s) => s.editing);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!editor) return;
+    let raf = 0;
+    let last = "";
+    const loop = (): void => {
+      raf = requestAnimationFrame(loop);
+      const v = editor.renderer.viewport;
+      const key = `${v.x}|${v.y}|${v.zoom}|${editor.remoteCarets().map((c) => `${c.clientId}:${c.shapeId}`).join(",")}|${editor.scene.version}`;
+      if (key !== last) {
+        last = key;
+        tick((n) => n + 1);
+      }
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [editor]);
+  if (!editor) return null;
+  const flags = editor.remoteCarets().filter((c) => c.shapeId !== editing);
+  return (
+    <>
+      {flags.map((c, n) => {
+        const s = editor.scene.get(c.shapeId);
+        if (!s) return null;
+        const p = editor.renderer.worldToScreen({ x: s.x, y: s.y });
+        return (
+          <div key={c.clientId} className="pointer-events-none absolute z-20 flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold text-white shadow" style={{ left: p.x, top: p.y - 22 - n * 20, background: hexColor(c.color) }}>
+            <span className="inline-block h-3 w-[2px] animate-pulse bg-white" />
+            {c.name} is typing
+          </div>
+        );
+      })}
+    </>
   );
 }

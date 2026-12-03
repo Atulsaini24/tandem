@@ -26,5 +26,5 @@ export {
   type ShapeProps,
   type ShapeView,
 } from "./document.js";
-export type { NodeId } from "@canvas/crdt";
+export type { CharId, MarkType, NodeId, TextSpan } from "@canvas/crdt";
 

@@ -287,4 +287,31 @@ describe("sync convergence", () => {
       { numRuns: 40 },
     );
   });
+
+  it("GATE: coalesces a 10s offline drag (200 deltas) on reconnect and converges with server accepting clientSeq gaps", async () => {
+    const server = await serve();
+    const alice = peer(server, "alice");
+    const bob = peer(server, "bob");
+    alice.edit((d) => d.createShapes([{ id: "s1", props: rect(0) }]));
+    await converged(alice, bob);
+
+    // Alice goes offline and drags for 10 seconds at 50ms flush intervals (200 deltas)
+    alice.client.stop();
+    let rawBytes = 0;
+    for (let i = 1; i <= 200; i++) {
+      alice.edit((d) => d.updateShapes([{ id: "s1", patch: { x: i * 3, y: i * 2 } }]));
+    }
+    rawBytes = alice.client.stats.bytesSent;
+    expect(alice.client.pending).toBe(200);
+
+    // Reconnect: start() coalesces all 200 property-only deltas into 1 and server accepts the clientSeq gap
+    alice.client.start();
+    await converged(alice, bob);
+
+    const bytesSentOnReconnect = alice.client.stats.bytesSent - rawBytes;
+    expect(alice.client.stats.coalescedItems).toBe(199);
+    expect(alice.client.stats.deltasSent).toBe(2); // 1 create + 1 coalesced drag
+    expect(bytesSentOnReconnect).toBeLessThan(250);
+    expect(bob.doc.shape("s1")).toMatchObject({ x: 600, y: 400 });
+  });
 });

@@ -7,12 +7,10 @@ import {
   boundsOf,
   center,
   handlePositions,
-  hitTest,
   intersects,
   rectFromPoints,
   quickConnectPoints,
   resizeBox,
-  shapesInRect,
   visualBounds,
   type HandleId,
   type Rect,
@@ -155,8 +153,7 @@ export class Controller {
   }
 
   #hit(world: Point, filter?: (s: ShapeView) => boolean): NodeId | undefined {
-    const shapes = filter ? this.#editor.scene.ordered().filter(filter) : this.#editor.scene.ordered();
-    return hitTest(shapes, world, this.#editor.lookup, 6 / this.#zoom);
+    return this.#editor.scene.hitTest(world, 6 / this.#zoom, filter);
   }
 
   /** A transform handle of the current selection under the pointer. */
@@ -199,11 +196,11 @@ export class Controller {
     this.#editor.renderer.quickConnect = id;
   }
 
-  /** Edges of nearby shapes we can snap to (visible, not moving). */
+  /** Edges of nearby shapes we can snap to (visible, not moving, via R-Tree). */
   #snapTargets(moving: ReadonlySet<NodeId>): Rect[] {
     const view = this.#editor.renderer.visibleWorld;
     const out: Rect[] = [];
-    for (const s of this.#editor.scene.ordered()) {
+    for (const s of this.#editor.scene.queryRect(view)) {
       if (moving.has(s.id) || s.kind === "arrow") continue;
       const b = visualBounds(s, this.#editor.lookup);
       if (intersects(b, view)) out.push(b);
@@ -488,7 +485,8 @@ export class Controller {
       case "marquee": {
         const rect = rectFromPoints(mode.start, world);
         renderer.marquee = rect;
-        this.#editor.select([...mode.base, ...shapesInRect(this.#editor.scene.ordered(), rect, this.#editor.lookup)]);
+        const hits = this.#editor.scene.queryRect(rect).map((s) => s.id);
+        this.#editor.select([...mode.base, ...hits]);
         return;
       }
       case "idle":

@@ -1,4 +1,4 @@
-import { Application, Container, Graphics, NineSliceSprite, Sprite, Text, Texture, TilingSprite } from "pixi.js";
+import { Application, Container, Graphics, HTMLText, NineSliceSprite, Sprite, Text, Texture, TilingSprite } from "pixi.js";
 import type { NodeId, ShapeView } from "@canvas/doc";
 import {
   FRAME_TITLE_H,
@@ -6,6 +6,7 @@ import {
   boundsOf,
   corners,
   handlePositions,
+  intersects,
   quickConnectPoints,
   visualBounds,
   type Rect,
@@ -50,7 +51,7 @@ interface ShapeNode {
   svgKey: string;
   svgTexture: Texture | undefined;
   shadow: NineSliceSprite | undefined;
-  label: Text | undefined;
+  label: Text | HTMLText | undefined;
   /** Extra text (frame titles, comment authors). */
   caption: Text | undefined;
   pose: Pose;
@@ -178,6 +179,12 @@ export class Renderer {
   voter = "";
   #overlayDirty = true;
   #arrowsDirty = false;
+  #cullDirty = true;
+  #visibleOrder: NodeId[] = [];
+  #visibleSet = new Set<NodeId>();
+  #lastCullRect: Rect | undefined;
+  #lastCullZoom = 1;
+  #lastRenderMs = 0;
   #lastSelection: ReadonlySet<NodeId> | undefined;
   #marquee: Rect | undefined;
   #guides: readonly Guide[] = [];
@@ -260,6 +267,14 @@ export class Renderer {
 
   get screen(): { width: number; height: number } {
     return { width: this.app.screen.width, height: this.app.screen.height };
+  }
+
+  get visibleCount(): number {
+    return this.#visibleOrder.length;
+  }
+
+  get lastRenderMs(): number {
+    return this.#lastRenderMs;
   }
 
   /** The world rectangle currently on screen. */
@@ -466,8 +481,10 @@ export class Renderer {
     const v = this.viewport;
     this.#world.position.set(v.x, v.y);
     this.#world.scale.set(v.zoom);
+    const renderStart = performance.now();
     this.#updateGrid(v);
     this.#syncScene();
+    this.#updateCulling(v);
 
     if (this.#tweens.size > 0) this.#stepTweens(dtMs);
     if (this.#arrowsDirty) this.#drawArrows();
@@ -488,6 +505,7 @@ export class Renderer {
       this.#overlayDirty = true;
     }
     if (this.#overlayDirty) this.#drawOverlay(selection);
+    this.#lastRenderMs = performance.now() - renderStart;
 
     for (const listener of this.frameListeners) listener(dtMs);
   }
@@ -509,6 +527,7 @@ export class Renderer {
     if (scene.dirty.size === 0 && !scene.orderDirty) return;
     const animate = scene.animate;
     scene.animate = false;
+    this.#cullDirty = true;
 
     for (const id of scene.dirty) {
       const view = scene.get(id);
@@ -517,6 +536,7 @@ export class Renderer {
         if (!node) continue;
         this.#nodes.delete(id);
         this.#arrows.delete(id);
+        this.#visibleSet.delete(id);
         if (animate) {
           this.#dying.add(node);
           this.#tween(node, { ...node.pose, alpha: 0 }, true);
@@ -526,11 +546,13 @@ export class Renderer {
       if (view.kind === "arrow") this.#arrows.add(id);
       else this.#arrows.delete(id);
       if (!node) {
-        const created = this.#create(view);
-        if (animate) {
-          created.pose.alpha = 0;
-          created.holder.alpha = 0;
-          this.#tween(created, poseOf(view), false);
+        if (animate || this.#inCullBounds(view)) {
+          const created = this.#create(view);
+          if (animate) {
+            created.pose.alpha = 0;
+            created.holder.alpha = 0;
+            this.#tween(created, poseOf(view), false);
+          }
         }
         continue;
       }
@@ -551,20 +573,59 @@ export class Renderer {
     scene.dirty.clear();
     this.#overlayDirty = true;
     this.#arrowsDirty = true;
-
-    if (scene.orderDirty) {
-      this.#layer.removeChildren();
-      for (const id of scene.ids()) {
-        const node = this.#nodes.get(id);
-        if (node) this.#layer.addChild(node.holder);
-      }
-      // Shapes fading out of existence stay on screen (on top) until their tween ends.
-      for (const node of this.#dying) this.#layer.addChild(node.holder);
-      scene.orderDirty = false;
-    }
   }
 
-  #create(view: ShapeView): ShapeNode {
+  #inCullBounds(view: ShapeView): boolean {
+    const rect = this.#lastCullRect;
+    if (!rect) return true;
+    return intersects(visualBounds(view, this.lookup), rect);
+  }
+
+  /** Viewport culling: mount only shapes inside the padded visible world bounds. */
+  #updateCulling(v: Viewport): void {
+    const vw = this.visibleWorld;
+    const pad = Math.max(250, 200 / v.zoom);
+    const c = this.#lastCullRect;
+    const needRecull =
+      this.#cullDirty ||
+      !c ||
+      Math.abs(v.zoom - this.#lastCullZoom) / this.#lastCullZoom > 0.25 ||
+      vw.x < c.x + pad * 0.25 ||
+      vw.y < c.y + pad * 0.25 ||
+      vw.x + vw.w > c.x + c.w - pad * 0.25 ||
+      vw.y + vw.h > c.y + c.h - pad * 0.25;
+    if (!needRecull) return;
+
+    const cullRect: Rect = { x: vw.x - pad, y: vw.y - pad, w: vw.w + pad * 2, h: vw.h + pad * 2 };
+    const nextOrder = this.#scene.queryIdsInRect(cullRect);
+    const orderChanged =
+      this.#scene.orderDirty ||
+      nextOrder.length !== this.#visibleOrder.length ||
+      nextOrder.some((id, i) => id !== this.#visibleOrder[i]);
+
+    this.#scene.orderDirty = false;
+    this.#cullDirty = false;
+    this.#lastCullRect = cullRect;
+    this.#lastCullZoom = v.zoom;
+    if (!orderChanged) return;
+
+    this.#visibleOrder = nextOrder;
+    this.#visibleSet = new Set(nextOrder);
+    this.#layer.removeChildren();
+    const suppressPop = nextOrder.length > 40;
+    for (const id of nextOrder) {
+      let node = this.#nodes.get(id);
+      if (!node) {
+        const view = this.#scene.get(id);
+        if (view) node = this.#create(view, suppressPop);
+      }
+      if (node) this.#layer.addChild(node.holder);
+    }
+    for (const node of this.#dying) this.#layer.addChild(node.holder);
+    this.#arrowsDirty = true;
+  }
+
+  #create(view: ShapeView, suppressPop = false): ShapeNode {
     const holder = new Container();
     const node: ShapeNode = {
       id: view.id,
@@ -588,7 +649,7 @@ export class Renderer {
     this.#applyLook(node);
     this.#place(node);
     this.#createdThisFrame += 1;
-    if (this.#createdThisFrame <= 40 && view.kind !== "arrow" && this.#nodes.size > 1) node.pop = 0;
+    if (!suppressPop && this.#createdThisFrame <= 40 && view.kind !== "arrow" && this.#nodes.size > 1) node.pop = 0;
     return node;
   }
 
@@ -793,11 +854,30 @@ export class Renderer {
       wordWrapWidth: wrap,
       align: view.kind === "ellipse" || view.kind === "diamond" ? ("center" as const) : ("left" as const),
     };
+    const hasRich = view.spans !== undefined && view.spans.length > 0;
+    const content = hasRich
+      ? view.spans
+          .map((sp) => {
+            let chunk = sp.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br/>");
+            if (sp.code) chunk = `<span style="font-family: ui-monospace, monospace">${chunk}</span>`;
+            if (sp.italic) chunk = `<i>${chunk}</i>`;
+            if (sp.bold) chunk = `<b style="font-weight: 800">${chunk}</b>`;
+            return chunk;
+          })
+          .join("")
+      : text;
+
+    const wantHtml = hasRich;
+    const isHtml = node.label instanceof HTMLText;
+    if (node.label && wantHtml !== isHtml) {
+      node.label.destroy();
+      node.label = undefined;
+    }
     if (!node.label) {
-      node.label = new Text({ text, resolution: 2, style });
+      node.label = wantHtml ? new HTMLText({ text: content, resolution: 2, style }) : new Text({ text: content, resolution: 2, style });
       node.holder.addChild(node.label);
     } else {
-      if (node.label.text !== text) node.label.text = text;
+      if (node.label.text !== content) node.label.text = content;
       Object.assign(node.label.style, style);
     }
     node.label.visible = node.id !== this.#hiddenLabel;
@@ -965,6 +1045,7 @@ export class Renderer {
   #drawArrows(): void {
     this.#arrowsDirty = false;
     for (const id of this.#arrows) {
+      if (!this.#visibleSet.has(id)) continue;
       const node = this.#nodes.get(id);
       if (!node || !(node.body instanceof Graphics)) continue;
       const g = node.body;

@@ -26,6 +26,8 @@ function syncHttpUrl(): string {
  */
 async function buildLinks(docId: string): Promise<Links> {
   const base = `${location.origin}/b/${encodeURIComponent(docId)}`;
+  const hash = location.hash;
+  const isPrivate = hash.includes("k=");
   const token = new URLSearchParams(location.search).get("token");
   const mint = async (role: Access): Promise<string | undefined> => {
     const response = await fetch(`${syncHttpUrl()}/share`, {
@@ -37,15 +39,20 @@ async function buildLinks(docId: string): Promise<Links> {
     if (!response.ok) throw new Error(body.error ?? `server said ${response.status}`);
     return body.auth ? body.token : undefined;
   };
+  const suffix = isPrivate ? (q: string) => `${q ? `${q}&` : "?"}private=1${hash}` : (q: string) => q;
   try {
     const [editor, viewer] = await Promise.all([mint("editor"), mint("viewer")]);
     if (editor && viewer) {
-      return { editor: `${base}?token=${encodeURIComponent(editor)}`, viewer: `${base}?mode=view&token=${encodeURIComponent(viewer)}`, enforced: true };
+      return {
+        editor: `${base}${suffix(`?token=${encodeURIComponent(editor)}`)}`,
+        viewer: `${base}${suffix(`?mode=view&token=${encodeURIComponent(viewer)}`)}`,
+        enforced: true,
+      };
     }
   } catch {
     // Server unreachable or not allowed to mint: fall back to plain links.
   }
-  return { editor: base, viewer: `${base}?mode=view`, enforced: false };
+  return { editor: `${base}${suffix("")}`, viewer: `${base}${suffix("?mode=view")}`, enforced: false };
 }
 
 function LinkRow({ label, hint, url, icon }: { label: string; hint: string; url: string; icon: "eye" | "pen" }) {
@@ -122,6 +129,16 @@ export function ShareDialog({ editor, open, onClose }: { editor: Editor | null; 
                     ? "Signed links: the sync server checks each token, so a view link can never edit."
                     : "This sync server runs without auth (dev mode), so the view link only locks the app. Start the server with AUTH_SECRET for signed, enforced links."}
                 </p>
+                {editor?.isPrivate && (
+                  <div className="rounded-xl border border-warn/40 bg-warn/10 px-3 py-2 text-[11px] leading-relaxed text-ink">
+                    <p className="font-bold">🔒 Private E2EE board — tradeoffs:</p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted">
+                      <li>No server-side history or time travel</li>
+                      <li>No server snapshot or crash recovery (the server cannot read deltas)</li>
+                      <li>Anyone with this link holds the decryption key; a leaked link cannot be revoked without creating a new board</li>
+                    </ul>
+                  </div>
+                )}
               </>
             )}
           </motion.div>

@@ -23,8 +23,10 @@ import { DecodeError, Reader, Writer } from "./codec.js";
 /**
  * v2: HELLO carries an access token. v3: WELCOME says whether this client may edit.
  * v4: SIGNAL relays opaque bytes to one other client in the room (call setup).
+ * v5: PEER_ROLE broadcasts server-attested roles for P2P validation; RESET_REQUIRED
+ *     notifies a client whose GC lease expired to reload from snapshot.
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 const HELLO = 1;
 const PUSH = 2;
@@ -39,6 +41,8 @@ const SERVER_PRESENCE = 20;
 const LEAVE = 21;
 const HISTORY = 22;
 const SERVER_SIGNAL = 23;
+const PEER_ROLE = 24;
+const RESET_REQUIRED = 25;
 
 export type ClientMessage =
   | {
@@ -48,6 +52,7 @@ export type ClientMessage =
       readonly clientId: string;
       readonly since: number;
       readonly token: string;
+      readonly privateBoard?: boolean;
     }
   | { readonly type: "push"; readonly clientSeq: number; readonly delta: Uint8Array }
   | { readonly type: "presence"; readonly payload: Uint8Array }
@@ -68,6 +73,8 @@ export type ServerMessage =
       readonly state: Uint8Array;
     }
   | { readonly type: "signal"; readonly from: string; readonly payload: Uint8Array }
+  | { readonly type: "peerRole"; readonly clientId: string; readonly readOnly: boolean }
+  | { readonly type: "resetRequired"; readonly head: number }
   | { readonly type: "error"; readonly fatal: boolean; readonly message: string };
 
 export function encodeClientMessage(message: ClientMessage): Uint8Array {
@@ -80,6 +87,7 @@ export function encodeClientMessage(message: ClientMessage): Uint8Array {
       w.str(message.clientId);
       w.uint(message.since);
       w.str(message.token);
+      if (message.privateBoard) w.byte(1);
       break;
     case "push":
       w.byte(PUSH);
@@ -108,16 +116,22 @@ export function decodeClientMessage(bytes: Uint8Array): ClientMessage {
   const r = new Reader(bytes);
   const type = r.byte();
   if (type === HELLO) {
-    const message: ClientMessage = {
-      type: "hello",
-      version: r.uint(),
-      docId: r.str(),
-      clientId: r.str(),
-      since: r.uint(),
-      token: r.str(),
-    };
+    const version = r.uint();
+    const docId = r.str();
+    const clientId = r.str();
+    const since = r.uint();
+    const token = r.str();
+    const privateBoard = r.remaining > 0 ? r.byte() === 1 : false;
     r.end();
-    return message;
+    return {
+      type: "hello",
+      version,
+      docId,
+      clientId,
+      since,
+      token,
+      ...(privateBoard ? { privateBoard: true } : {}),
+    };
   }
   if (type === PUSH) return { type: "push", clientSeq: r.uint(), delta: r.rest() };
   if (type === CLIENT_PRESENCE) return { type: "presence", payload: r.rest() };
@@ -169,6 +183,15 @@ export function encodeServerMessage(message: ServerMessage): Uint8Array {
       w.str(message.from);
       w.bytes(message.payload);
       break;
+    case "peerRole":
+      w.byte(PEER_ROLE);
+      w.str(message.clientId);
+      w.byte(message.readOnly ? 1 : 0);
+      break;
+    case "resetRequired":
+      w.byte(RESET_REQUIRED);
+      w.uint(message.head);
+      break;
     case "error":
       w.byte(ERROR);
       w.byte(message.fatal ? 1 : 0);
@@ -200,6 +223,12 @@ export function decodeServerMessage(bytes: Uint8Array): ServerMessage {
       return { type: "history", requestId: r.uint(), at: r.uint(), head: r.uint(), state: r.rest() };
     case SERVER_SIGNAL:
       return { type: "signal", from: r.str(), payload: r.rest() };
+    case PEER_ROLE:
+      message = { type: "peerRole", clientId: r.str(), readOnly: r.byte() === 1 };
+      break;
+    case RESET_REQUIRED:
+      message = { type: "resetRequired", head: r.uint() };
+      break;
     case ERROR:
       message = { type: "error", fatal: r.byte() === 1, message: r.str() };
       break;

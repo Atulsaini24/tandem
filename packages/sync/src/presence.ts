@@ -26,6 +26,8 @@ export interface Presence {
   readonly laser?: boolean;
   /** In the board's video call (others connect to them). */
   readonly call?: boolean;
+  /** CharId-anchored live text caret inside a shape label (`replica === ""` means start of text). */
+  readonly caret?: { readonly shapeId: string; readonly replica: string; readonly counter: number };
 }
 
 export const MAX_PRESENCE_NAME = 40;
@@ -37,6 +39,7 @@ const REACTION = 4;
 const SPOTLIGHT = 8;
 const LASER = 16;
 const CALL = 32;
+const CARET = 64;
 export const MAX_PRESENCE_SELECTION = 200;
 
 export function encodePresence(presence: Presence): Uint8Array {
@@ -57,7 +60,8 @@ export function encodePresence(presence: Presence): Uint8Array {
   const view = presence.view && [presence.view.x, presence.view.y, presence.view.w, presence.view.h].every(Number.isFinite) ? presence.view : undefined;
   const chat = presence.chat ? Array.from(presence.chat).slice(0, MAX_PRESENCE_CHAT).join("") : "";
   const reaction = presence.reaction && presence.reaction.emoji ? presence.reaction : undefined;
-  const flags = (view ? VIEW : 0) | (chat ? CHAT : 0) | (reaction ? REACTION : 0) | (presence.spotlight ? SPOTLIGHT : 0) | (presence.laser ? LASER : 0) | (presence.call ? CALL : 0);
+  const caret = presence.caret && presence.caret.shapeId ? presence.caret : undefined;
+  const flags = (view ? VIEW : 0) | (chat ? CHAT : 0) | (reaction ? REACTION : 0) | (presence.spotlight ? SPOTLIGHT : 0) | (presence.laser ? LASER : 0) | (presence.call ? CALL : 0) | (caret ? CARET : 0);
   if (flags !== 0) {
     w.byte(flags);
     if (view) for (const v of [view.x, view.y, view.w, view.h]) w.f64(v);
@@ -65,6 +69,11 @@ export function encodePresence(presence: Presence): Uint8Array {
     if (reaction) {
       w.str(Array.from(reaction.emoji).slice(0, MAX_EMOJI).join(""));
       w.uint(Math.max(0, Math.floor(reaction.n)) % 1_000_000);
+    }
+    if (caret) {
+      w.str(caret.shapeId);
+      w.str(caret.replica);
+      w.uint(Math.max(0, Math.floor(caret.counter)));
     }
   }
   return w.finish();
@@ -94,7 +103,7 @@ export function decodePresence(bytes: Uint8Array): Presence {
   const presence: { -readonly [K in keyof Presence]: Presence[K] } = { name, color, cursor, selection };
   if (r.remaining > 0) {
     const flags = r.byte();
-    if (flags & ~(VIEW | CHAT | REACTION | SPOTLIGHT | LASER | CALL)) throw new DecodeError("bad presence flags");
+    if (flags & ~(VIEW | CHAT | REACTION | SPOTLIGHT | LASER | CALL | CARET)) throw new DecodeError("bad presence flags");
     if (flags & SPOTLIGHT) presence.spotlight = true;
     if (flags & LASER) presence.laser = true;
     if (flags & CALL) presence.call = true;
@@ -112,6 +121,12 @@ export function decodePresence(bytes: Uint8Array): Presence {
       const emoji = r.str();
       if (Array.from(emoji).length > MAX_EMOJI) throw new DecodeError("presence emoji too long");
       presence.reaction = { emoji, n: r.uint() };
+    }
+    if (flags & CARET) {
+      const shapeId = r.str();
+      const replica = r.str();
+      const counter = r.uint();
+      presence.caret = { shapeId, replica, counter };
     }
   }
   r.end();

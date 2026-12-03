@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import type { AppendItem, Store, StoredDelta, StoredSnapshot } from "./store.js";
+import type { AppendItem, ReplicaLease, Store, StoredDelta, StoredSnapshot } from "./store.js";
 
 /**
  * Postgres-backed delta log.
@@ -40,6 +40,20 @@ export class PostgresStore implements Store {
         state      bytea       not null,
         created_at timestamptz not null default now(),
         primary key (doc_id, seq)
+      )`;
+    await sql`
+      create table if not exists replica_leases (
+        doc_id     text   not null,
+        client_id  text   not null,
+        cursor     bigint not null,
+        vector     jsonb  not null,
+        expires_at bigint not null,
+        primary key (doc_id, client_id)
+      )`;
+    await sql`
+      create table if not exists doc_gc (
+        doc_id   text   primary key,
+        gc_floor bigint not null default 0
       )`;
     return new PostgresStore(sql);
   }
@@ -118,6 +132,56 @@ export class PostgresStore implements Store {
     const rows = await this.#sql<Array<{ head: string }>>`
       select coalesce(max(seq), 0) as head from ops where doc_id = ${docId}`;
     return Number(rows[0]?.head ?? 0);
+  }
+
+  async upsertLease(lease: ReplicaLease): Promise<void> {
+    await this.#sql`
+      insert into replica_leases (doc_id, client_id, cursor, vector, expires_at)
+      values (${lease.docId}, ${lease.clientId}, ${lease.cursor}, ${JSON.stringify(lease.vector)}::jsonb, ${lease.expiresAt})
+      on conflict (doc_id, client_id) do update set
+        cursor = excluded.cursor,
+        vector = excluded.vector,
+        expires_at = excluded.expires_at`;
+  }
+
+  async getLease(docId: string, clientId: string): Promise<ReplicaLease | undefined> {
+    const rows = await this.#sql<Array<{ doc_id: string; client_id: string; cursor: string; vector: ReplicaLease["vector"]; expires_at: string }>>`
+      select doc_id, client_id, cursor, vector, expires_at from replica_leases
+      where doc_id = ${docId} and client_id = ${clientId}`;
+    const row = rows[0];
+    if (!row) return undefined;
+    return {
+      docId: row.doc_id,
+      clientId: row.client_id,
+      cursor: Number(row.cursor),
+      vector: typeof row.vector === "string" ? (JSON.parse(row.vector) as ReplicaLease["vector"]) : row.vector,
+      expiresAt: Number(row.expires_at),
+    };
+  }
+
+  async activeLeases(docId: string, nowMs: number): Promise<ReplicaLease[]> {
+    const rows = await this.#sql<Array<{ doc_id: string; client_id: string; cursor: string; vector: ReplicaLease["vector"]; expires_at: string }>>`
+      select doc_id, client_id, cursor, vector, expires_at from replica_leases
+      where doc_id = ${docId} and expires_at > ${nowMs}`;
+    return rows.map((row) => ({
+      docId: row.doc_id,
+      clientId: row.client_id,
+      cursor: Number(row.cursor),
+      vector: typeof row.vector === "string" ? (JSON.parse(row.vector) as ReplicaLease["vector"]) : row.vector,
+      expiresAt: Number(row.expires_at),
+    }));
+  }
+
+  async gcFloor(docId: string): Promise<number> {
+    const rows = await this.#sql<Array<{ gc_floor: string }>>`
+      select gc_floor from doc_gc where doc_id = ${docId}`;
+    return Number(rows[0]?.gc_floor ?? 0);
+  }
+
+  async setGcFloor(docId: string, floor: number): Promise<void> {
+    await this.#sql`
+      insert into doc_gc (doc_id, gc_floor) values (${docId}, ${floor})
+      on conflict (doc_id) do update set gc_floor = greatest(doc_gc.gc_floor, excluded.gc_floor)`;
   }
 
   async close(): Promise<void> {

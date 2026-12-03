@@ -7,6 +7,8 @@ import { TEMPLATES } from "./templates";
 
 const svg0 = (spec: SlideSpec | undefined): string => (spec ? slideSvg(spec, 960, 540) : "");
 import { parseScene, sceneRadius } from "./scenes";
+import { toSvg } from "./export";
+import { CANVAS_THEMES } from "./theme";
 
 describe("chart specs (untrusted input)", () => {
   it("accepts a good spec and draws it as SVG", () => {
@@ -218,5 +220,28 @@ describe("editing slide text on the canvas", () => {
       expect(fields.length, layout).toBeGreaterThan(0);
       for (const f of fields) expect(getPath(raw, f), `${layout}: ${f}`).not.toBe("");
     }
+  });
+
+  it("exports rich-text Peritext spans into well-formed SVG tspans", () => {
+    const { svg } = toSvg(
+      [
+        {
+          id: "n1",
+          kind: "rect",
+          x: 0,
+          y: 0,
+          w: 220,
+          h: 100,
+          fill: 0xfff3a8,
+          label: "Hello bold italic",
+          spans: [{ text: "Hello " }, { text: "bold", bold: true }, { text: " " }, { text: "italic", italic: true }],
+        },
+      ],
+      () => undefined,
+      { theme: CANVAS_THEMES.light },
+    );
+    assertWellFormed(svg);
+    expect(svg).toContain('font-weight="800"');
+    expect(svg).toContain('font-style="italic"');
   });
 });

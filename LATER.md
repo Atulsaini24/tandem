@@ -83,4 +83,8 @@ the current milestone passes its gate.
 - **Photo → board arrows:** the vision model finds notes reliably but misses many arrows;
   detect lines from the image directly and snap them to the nearest notes.
 - **Mention notifications when away:** mentions only toast while you're on the board.
+- **Private boards, more:** key rotation (re-encrypt into a new board), encrypting the local
+  IndexedDB copy, and client-built encrypted snapshots so long private boards load fast.
+- **Carets on the canvas:** draw remote carets inside the canvas text too (today: a "typing"
+  flag, and exact carets once you open the text).
 

@@ -1,4 +1,4 @@
-import type { BoardMeta, NodeId, ShapeProps, ShapeView } from "@canvas/doc";
+import type { BoardMeta, MarkType, NodeId, ShapeProps, ShapeView } from "@canvas/doc";
 import type { Presence, SyncStatus } from "@canvas/sync";
 
 /**
@@ -31,6 +31,15 @@ export type EditCommand =
       readonly nextText: string;
       readonly group?: number;
     }
+  | {
+      readonly type: "formatText";
+      readonly seq: number;
+      readonly id: NodeId;
+      readonly startIndex: number;
+      readonly endIndex: number;
+      readonly mark: MarkType;
+      readonly active: boolean;
+    }
   | { readonly type: "delete"; readonly seq: number; readonly ids: readonly NodeId[]; readonly group?: number }
   | { readonly type: "front"; readonly seq: number; readonly ids: readonly NodeId[]; readonly group?: number }
   | { readonly type: "back"; readonly seq: number; readonly ids: readonly NodeId[]; readonly group?: number }
@@ -49,14 +58,18 @@ export type EditCommand =
 
 export type ControlCommand =
   /** Open the document (restoring it from IndexedDB) and optionally go online. */
-  | { readonly type: "connect"; readonly url: string; readonly docId: string; readonly online: boolean; readonly token?: string }
+  | { readonly type: "connect"; readonly url: string; readonly docId: string; readonly online: boolean; readonly token?: string; readonly encryptionKey?: string }
   /** Go offline / back online (the demo toggle). */
   | { readonly type: "network"; readonly online: boolean }
   | { readonly type: "presence"; readonly presence: Presence }
+  /** Where my text caret is while I edit a label (index into the label), or none. */
+  | { readonly type: "caret"; readonly shapeId: string; readonly index: number | null }
   /** A point-to-point message to another client (call setup). */
   | { readonly type: "signal"; readonly to: string; readonly data: string }
   /** Fetch the document as it was at server seq `at` (Infinity-ish = the head). */
-  | { readonly type: "history"; readonly requestId: number; readonly at: number };
+  | { readonly type: "history"; readonly requestId: number; readonly at: number }
+  /** P2P delta received from a peer over WebRTC DataChannel. */
+  | { readonly type: "p2pIn"; readonly from: string; readonly bytes: Uint8Array };
 
 export type EngineCommand = EditCommand | ControlCommand;
 
@@ -109,6 +122,12 @@ export interface PresenceEvent {
   readonly clientId: string;
   /** null = they left. */
   readonly presence: Presence | null;
+  /**
+   * Their text caret resolved to an index in the label as it is HERE, now. Their presence
+   * carries a CharId anchor; the worker re-resolves it after every edit, so the caret stays
+   * on the same character when someone types earlier in the text.
+   */
+  readonly caretIndex?: number;
 }
 
 export interface UndoStateEvent {
@@ -131,4 +150,26 @@ export interface TitleEvent {
   readonly meta: BoardMeta;
 }
 
-export type EngineEvent = TitleEvent | PatchEvent | ErrorEvent | SyncEvent | RestoredEvent | PresenceEvent | UndoStateEvent | HistoryEvent | SignalEvent;
+export interface PeerRoleEvent {
+  readonly type: "peerRole";
+  readonly clientId: string;
+  readonly readOnly: boolean | null;
+}
+
+export interface P2pOutEvent {
+  readonly type: "p2pOut";
+  readonly bytes: Uint8Array;
+}
+
+export type EngineEvent =
+  | TitleEvent
+  | PatchEvent
+  | ErrorEvent
+  | SyncEvent
+  | RestoredEvent
+  | PresenceEvent
+  | UndoStateEvent
+  | HistoryEvent
+  | SignalEvent
+  | PeerRoleEvent
+  | P2pOutEvent;

@@ -1,4 +1,4 @@
-import { MAX_LABEL_CHARS, formatPoints, type NodeId, type ShapeKind, type ShapeProps, type ShapeView } from "@canvas/doc";
+import { MAX_LABEL_CHARS, formatPoints, type MarkType, type NodeId, type ShapeKind, type ShapeProps, type ShapeView } from "@canvas/doc";
 import { upsertBoard } from "../boards";
 import { EngineClient } from "../engine/engine-client";
 import type { EngineEvent } from "../engine/protocol";
@@ -10,6 +10,7 @@ import { download, safeFilename, svgToPng, toSvg } from "./export";
 import { arrowBox, boundsOf, boundsOfPoints, center, containsRect, intersects, visualBounds, type Rect } from "./geometry";
 import { loadIdentity } from "./identity";
 import { Peers } from "./peers";
+import { P2pMesh } from "./p2p-sync";
 import { Renderer } from "./renderer";
 import { Scene } from "./scene";
 import { applyPendingMerge, seedBranch } from "./branch";
@@ -30,6 +31,8 @@ export const VOTES_PER_PERSON = 5;
 export interface BoardTarget {
   readonly docId: string;
   readonly token?: string | undefined;
+  /** Optional 256-bit base64url key from URL `#k=` fragment for opt-in E2EE. */
+  readonly encryptionKey?: string | undefined;
   /** Opened from a view-only share link. */
   readonly viewMode?: boolean;
   /** Fill a brand-new (empty) board from this template. */
@@ -120,6 +123,7 @@ export class Editor {
 
   #clipboard: { shapes: ShapeView[]; pastes: number } | undefined;
   #crowd: CrowdSim | undefined;
+  #p2p: P2pMesh | undefined;
   #revealTimer: ReturnType<typeof setTimeout> | undefined;
   #registryTimer: ReturnType<typeof setTimeout> | undefined;
   #restored = false;
@@ -137,6 +141,10 @@ export class Editor {
 
   get docId(): string {
     return this.#target.docId;
+  }
+
+  get isPrivate(): boolean {
+    return this.#target.encryptionKey !== undefined;
   }
 
   async init(host: HTMLElement): Promise<void> {
@@ -163,7 +171,7 @@ export class Editor {
    * real editor would start a fresh one, stranding the last session's unsent edits.
    */
   connect(): void {
-    const { docId, token } = this.#target;
+    const { docId, token, encryptionKey } = this.#target;
     const online = !readOffline(docId);
     const ui = useUiStore.getState();
     ui.setSync({ docId, wantOnline: online, readOnly: false, status: "offline", pending: 0 });
@@ -171,7 +179,15 @@ export class Editor {
     ui.setTitle(undefined);
     ui.setSelection(new Set());
     const url = syncUrl();
-    this.engine.send(token ? { type: "connect", url, docId, online, token } : { type: "connect", url, docId, online });
+    if (!this.#p2p) this.#p2p = new P2pMesh(this.engine);
+    this.engine.send({
+      type: "connect",
+      url,
+      docId,
+      online,
+      ...(token ? { token } : {}),
+      ...(encryptionKey ? { encryptionKey } : {}),
+    });
     this.#schedulePresence();
   }
 
@@ -196,6 +212,7 @@ export class Editor {
     this.#saveRegistry();
     this.ai.cancel();
     this.#crowd?.stop();
+    this.#p2p?.destroy();
     clearTimeout(this.#flushTimer);
     clearTimeout(this.#presenceTimer);
     clearTimeout(this.#registryTimer);
@@ -398,6 +415,15 @@ export class Editor {
     const seq = this.engine.nextSeq();
     this.scene.updateLocal([{ id, patch: { label: clean } }], seq);
     this.engine.send({ type: "editText", seq, id, nextText: clean });
+  }
+
+  /** Apply a Peritext formatting mark (bold, italic, code) to `[startIndex, endIndex)` of a label. */
+  formatLabel(id: NodeId, startIndex: number, endIndex: number, mark: MarkType, active: boolean): void {
+    const current = this.scene.get(id);
+    if (!current || this.locked || startIndex >= endIndex) return;
+    this.#flush();
+    const seq = this.engine.nextSeq();
+    this.engine.send({ type: "formatText", seq, id, startIndex, endIndex, mark, active });
   }
 
   /** Rename the board (synced to everyone on it). */
@@ -1066,6 +1092,9 @@ export class Editor {
     const baseZoom = this.renderer.viewport.zoom;
     const frames: number[] = [];
     const work: number[] = [];
+    const renderTimes: number[] = [];
+    const sceneTimes: number[] = [];
+    const workerTimes: number[] = [];
     let elapsed = 0;
     let frameStart = 0;
     const ticker = this.renderer.app.ticker;
@@ -1087,12 +1116,24 @@ export class Editor {
         this.moveLocal(movers.map((s) => ({ id: s.id, x: s.x + Math.cos(t * 3) * 80, y: s.y + Math.sin(t * 3) * 80 })));
         this.renderer.panBy(Math.cos(t * 0.8) * 1.5, Math.sin(t * 0.8) * 1.5);
         this.renderer.setZoomTarget(baseZoom * (1 + 0.6 * Math.sin(t * 1.4)), anchor);
+        renderTimes.push(this.renderer.lastRenderMs);
+        sceneTimes.push(this.scene.lastSceneMs);
+        workerTimes.push(this.scene.lastWorkerMs);
         if (elapsed < durationMs) return;
 
         this.renderer.frameListeners.delete(tick);
         ticker.remove(begin);
         ticker.remove(end);
         this.renderer.setZoomTarget(baseZoom, anchor);
+
+        // Measure R-Tree hit-test latency across 200 world points
+        const vw = this.renderer.visibleWorld;
+        const htStart = performance.now();
+        for (let i = 0; i < 200; i++) {
+          this.scene.hitTest({ x: vw.x + ((i * 73) % Math.max(1, vw.w)), y: vw.y + ((i * 137) % Math.max(1, vw.h)) }, 6);
+        }
+        const hitTestUs = Math.round(((performance.now() - htStart) * 1000 / 200) * 10) / 10;
+
         const measured = frames.slice(10);
         const measuredWork = work.slice(10);
         const mean = measured.reduce((sum, d) => sum + d, 0) / Math.max(1, measured.length);
@@ -1105,6 +1146,11 @@ export class Editor {
           worstFrameMs: Math.round(Math.max(...measured) * 10) / 10,
           slowFrames: measured.filter((d) => d > 20).length,
           shapes: this.scene.size,
+          visibleShapes: this.renderer.visibleCount,
+          renderP95Ms: Math.round(percentile(renderTimes.slice(10), 0.95) * 100) / 100,
+          sceneP95Ms: Math.round(percentile(sceneTimes.slice(10), 0.95) * 100) / 100,
+          workerP95Ms: Math.round(percentile(workerTimes.slice(10), 0.95) * 100) / 100,
+          hitTestUs,
           movedPerFrame: movers.length,
         };
         useUiStore.getState().setBench(result);
@@ -1125,6 +1171,16 @@ export class Editor {
     this.#pending.clear();
     const group = this.#pendingGroup;
     this.engine.send(group === undefined ? { type: "update", seq: this.#pendingSeq, updates } : { type: "update", seq: this.#pendingSeq, updates, group });
+  }
+
+  /** Share where my text caret is while editing a label (null when I stop). */
+  setCaret(shapeId: string, index: number | null): void {
+    this.engine.send({ type: "caret", shapeId, index });
+  }
+
+  /** Other people's live text carets: who, where (label index) and their color. */
+  remoteCarets(): { clientId: string; name: string; color: number; shapeId: string; index: number }[] {
+    return this.peers.list().flatMap((p) => (p.presence.caret && p.caretIndex !== undefined ? [{ clientId: p.clientId, name: p.presence.name, color: p.presence.color, shapeId: p.presence.caret.shapeId, index: p.caretIndex }] : []));
   }
 
   #schedulePresence(): void {
@@ -1248,7 +1304,10 @@ export class Editor {
           ui.setSpotlightBy(undefined);
           if (ui.following === event.clientId) ui.setFollowing(undefined);
         }
-        if (this.peers.update(event.clientId, event.presence)) {
+        const rosterChanged = this.peers.update(event.clientId, event.presence);
+        const peer = this.peers.list().find((p) => p.clientId === event.clientId);
+        if (peer) peer.caretIndex = event.caretIndex;
+        if (rosterChanged) {
           ui.setPeers(this.peers.list().map((p) => ({ clientId: p.clientId, name: p.presence.name, color: p.presence.color })));
         }
         return;

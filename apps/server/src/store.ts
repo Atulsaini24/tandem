@@ -26,6 +26,14 @@ export interface AppendItem {
   readonly delta: Uint8Array;
 }
 
+export interface ReplicaLease {
+  readonly docId: string;
+  readonly clientId: string;
+  readonly cursor: number;
+  readonly vector: ReadonlyArray<readonly [string, { readonly wall: number; readonly counter: number }]>;
+  readonly expiresAt: number;
+}
+
 export interface Store {
   readonly kind: string;
   /**
@@ -44,6 +52,11 @@ export interface Store {
   putSnapshot(docId: string, snapshot: StoredSnapshot): Promise<void>;
   /** The latest snapshot with seq ≤ atOrBefore (default: the latest of all). */
   snapshot(docId: string, atOrBefore?: number): Promise<StoredSnapshot | undefined>;
+  upsertLease(lease: ReplicaLease): Promise<void>;
+  getLease(docId: string, clientId: string): Promise<ReplicaLease | undefined>;
+  activeLeases(docId: string, nowMs: number): Promise<ReplicaLease[]>;
+  gcFloor(docId: string): Promise<number>;
+  setGcFloor(docId: string, floor: number): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -51,6 +64,8 @@ interface MemoryDoc {
   readonly entries: StoredDelta[];
   readonly seen: Set<string>;
   readonly snapshots: StoredSnapshot[];
+  readonly leases: Map<string, ReplicaLease>;
+  gcFloor: number;
 }
 
 /** In-process store: tests, and running the server without a database. */
@@ -93,6 +108,27 @@ export class MemoryStore implements Store {
     return this.#doc(docId).snapshots.filter((s) => s.seq <= atOrBefore).at(-1);
   }
 
+  async upsertLease(lease: ReplicaLease): Promise<void> {
+    this.#doc(lease.docId).leases.set(lease.clientId, lease);
+  }
+
+  async getLease(docId: string, clientId: string): Promise<ReplicaLease | undefined> {
+    return this.#doc(docId).leases.get(clientId);
+  }
+
+  async activeLeases(docId: string, nowMs: number): Promise<ReplicaLease[]> {
+    return [...this.#doc(docId).leases.values()].filter((lease) => lease.expiresAt > nowMs);
+  }
+
+  async gcFloor(docId: string): Promise<number> {
+    return this.#doc(docId).gcFloor;
+  }
+
+  async setGcFloor(docId: string, floor: number): Promise<void> {
+    const doc = this.#doc(docId);
+    doc.gcFloor = Math.max(doc.gcFloor, floor);
+  }
+
   async close(): Promise<void> {}
 
   /** Test helper: how many deltas are stored for a document. */
@@ -103,7 +139,7 @@ export class MemoryStore implements Store {
   #doc(docId: string): MemoryDoc {
     let doc = this.#docs.get(docId);
     if (!doc) {
-      doc = { entries: [], seen: new Set(), snapshots: [] };
+      doc = { entries: [], seen: new Set(), snapshots: [], leases: new Map(), gcFloor: 0 };
       this.#docs.set(docId, doc);
     }
     return doc;

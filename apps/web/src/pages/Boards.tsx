@@ -1,4 +1,5 @@
 import type { ShapeView } from "@canvas/doc";
+import { generatePrivateKey } from "@canvas/sync";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { listBoards, newBoardId, removeBoard, subscribeBoards, timeAgo, upsertBoard, DOC_ID_PATTERN, type BoardEntry } from "../boards";
@@ -19,10 +20,12 @@ function templatePreview(template: Template, dark: boolean): string {
   return svgUrl(toSvg(shapes, (id) => byId.get(id), { theme: dark ? CANVAS_THEMES.dark : CANVAS_THEMES.light, padding: 60, background: false }).svg);
 }
 
-function openNew(template?: string): void {
+function openNew(template?: string, isPrivate = false): void {
   const id = newBoardId();
-  upsertBoard(id, { title: template ? (TEMPLATES.find((t) => t.id === template)?.name ?? "Untitled board") : "Untitled board" });
-  navigate(`/b/${id}${template ? `?template=${template}` : ""}`);
+  upsertBoard(id, { title: template ? (TEMPLATES.find((t) => t.id === template)?.name ?? "Untitled board") : isPrivate ? "Private board" : "Untitled board" });
+  const hash = isPrivate ? `#k=${generatePrivateKey()}` : "";
+  const query = template ? `?template=${template}` : isPrivate ? "?private=1" : "";
+  navigate(`/b/${id}${query}${hash}`);
 }
 
 function useBoards(): BoardEntry[] {
@@ -130,6 +133,16 @@ export default function Boards() {
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search boards" className="h-10 w-full rounded-xl border border-line bg-field pl-9 pr-3 text-[13px] text-ink outline-none focus:border-accent" />
           </div>
           <ThemeToggle />
+          <motion.button
+            type="button"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.97 }}
+            onClick={() => openNew(undefined, true)}
+            title="Create an end-to-end encrypted board (key stays in the URL hash)"
+            className="hidden h-10 items-center gap-1.5 rounded-xl border border-line bg-paper px-3.5 text-[13px] font-bold text-ink hover:bg-hover sm:flex"
+          >
+            🔒 Private E2EE
+          </motion.button>
           <motion.button
             type="button"
             whileHover={{ y: -1 }}

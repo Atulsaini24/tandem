@@ -10,44 +10,57 @@ import { useSyncExternalStore } from "react";
 export type Route =
   | { readonly page: "home" }
   | { readonly page: "boards" }
-  | { readonly page: "board"; readonly docId: string; readonly template?: string; readonly viewMode: boolean; readonly token?: string };
+  | {
+      readonly page: "board";
+      readonly docId: string;
+      readonly template?: string;
+      readonly viewMode: boolean;
+      readonly token?: string;
+      readonly encryptionKey?: string;
+    };
 
 const DOC_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-export function parseRoute(pathname: string, search: string): Route {
+export function parseRoute(pathname: string, search: string, hash = ""): Route {
   const params = new URLSearchParams(search);
   const legacy = params.get("doc"); // old links: /?doc=<id>
-  if (pathname === "/" && legacy && DOC_ID.test(legacy)) return board(legacy, params);
+  if (pathname === "/" && legacy && DOC_ID.test(legacy)) return board(legacy, params, hash);
   if (pathname === "/boards" || pathname === "/boards/") return { page: "boards" };
   const match = /^\/b\/([^/]+)\/?$/.exec(pathname);
-  if (match?.[1] && DOC_ID.test(decodeURIComponent(match[1]))) return board(decodeURIComponent(match[1]), params);
+  if (match?.[1] && DOC_ID.test(decodeURIComponent(match[1]))) return board(decodeURIComponent(match[1]), params, hash);
   return { page: "home" };
 }
 
-function board(docId: string, params: URLSearchParams): Route {
+function board(docId: string, params: URLSearchParams, hash: string): Route {
   const template = params.get("template") ?? undefined;
   const token = params.get("token") ?? undefined;
+  const hashParams = new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash);
+  const encryptionKey = hashParams.get("k") ?? undefined;
   return {
     page: "board",
     docId,
     viewMode: params.get("mode") === "view",
     ...(template ? { template } : {}),
     ...(token ? { token } : {}),
+    ...(encryptionKey ? { encryptionKey } : {}),
   };
 }
 
 const listeners = new Set<() => void>();
-let current = typeof location === "undefined" ? "/" : location.pathname + location.search;
+let current = typeof location === "undefined" ? "/" : location.pathname + location.search + location.hash;
 
 function notify(): void {
-  current = location.pathname + location.search;
+  current = location.pathname + location.search + location.hash;
   for (const listener of listeners) listener();
 }
 
-if (typeof window !== "undefined") window.addEventListener("popstate", notify);
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", notify);
+  window.addEventListener("hashchange", notify);
+}
 
 export function navigate(to: string, options: { replace?: boolean } = {}): void {
-  if (to === location.pathname + location.search) return;
+  if (to === location.pathname + location.search + location.hash) return;
   if (options.replace) history.replaceState(null, "", to);
   else history.pushState(null, "", to);
   notify();
@@ -63,7 +76,7 @@ export function useRoute(): Route {
     () => current,
   );
   const url = new URL(href, "http://x");
-  return parseRoute(url.pathname, url.search);
+  return parseRoute(url.pathname, url.search, url.hash);
 }
 
 /** An <a> that navigates without a reload (and still works with ctrl/middle click). */

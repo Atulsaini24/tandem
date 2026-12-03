@@ -7,7 +7,7 @@ import { CursorChat, EmptyState } from "../ui/CursorChat";
 import { HistoryPanel } from "../ui/HistoryPanel";
 import { Hud } from "../ui/Hud";
 import { Inspector } from "../ui/Inspector";
-import { LabelEditor } from "../ui/LabelEditor";
+import { LabelEditor, TypingFlags } from "../ui/LabelEditor";
 import { LeftSidebar } from "../ui/LeftSidebar";
 import { Minimap } from "../ui/Minimap";
 import { Notice } from "../ui/Presence";
@@ -72,7 +72,7 @@ export default function Board({ route }: { route: Extract<Route, { page: "board"
   const [shareOpen, setShareOpen] = useState(false);
   const [panels, setPanels] = useState(readPanels);
   const phone = usePhone();
-  const { docId, token, viewMode, template } = route;
+  const { docId, token, viewMode, template, encryptionKey } = route;
   const presenting = useUiStore((s) => s.presenting !== undefined);
   const aiOpen = useUiStore((s) => s.aiOpen);
   const galleryOpen = useUiStore((s) => s.galleryOpen);
@@ -80,19 +80,19 @@ export default function Board({ route }: { route: Extract<Route, { page: "board"
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const handle = createEditor(host, { docId, token, viewMode, template });
+    const handle = createEditor(host, { docId, token, viewMode, template, encryptionKey });
     let alive = true;
     void handle.ready.then((instance) => {
       if (alive) setEditor(instance);
     });
-    // The template only applies to the first open: drop it from the URL.
-    if (template) history.replaceState(null, "", location.pathname + location.search.replace(/[?&]template=[^&]*/, "").replace(/^&/, "?"));
+    // The template only applies to the first open: drop it from the URL (preserving #k= hash).
+    if (template) history.replaceState(null, "", location.pathname + location.search.replace(/[?&]template=[^&]*/, "").replace(/^&/, "?") + location.hash);
     return () => {
       alive = false;
       setEditor(null);
       handle.destroy();
     };
-  }, [docId, token, viewMode, template]);
+  }, [docId, token, viewMode, template, encryptionKey]);
 
   // The canvas fills whatever space the panels leave: resize it when that changes.
   useEffect(() => {
@@ -171,6 +171,7 @@ export default function Board({ route }: { route: Extract<Route, { page: "board"
           <Notice />
         </div>
         <LabelEditor editor={editor} />
+        <TypingFlags editor={editor} />
         <CursorChat editor={editor} />
         {chrome && (
           <div className="pointer-events-none absolute inset-0">

@@ -2,6 +2,7 @@
  * @canvas/sync — wire format, messages, presence and the client side of the sync
  * protocol. Isomorphic: runs in browsers, Web Workers and Node 22.
  */
+export { VersionVector, type ClockPosition } from "@canvas/crdt";
 export { DecodeError, Reader, Writer, decodeDelta, encodeDelta, textAuthorReplicasOf, timestampsOf } from "./codec.js";
 export {
   PROTOCOL_VERSION,
@@ -20,9 +21,23 @@ export {
   type Presence,
 } from "./presence.js";
 export {
+  E2EE_MAGIC,
+  decryptDelta,
+  encryptDelta,
+  generatePrivateKey,
+  importPrivateKey,
+  isEncryptedDelta,
+} from "./crypto.js";
+export {
+  SimulatedPeerMesh,
+  type PeerTransport,
+  type SimulatedMeshOptions,
+} from "./peer-transport.js";
+export {
   SyncClient,
   type HistoryVersion,
   type OutboxItem,
+  type OutboxReplacement,
   type RemoteDeltaInfo,
   type SocketLike,
   type SyncClientOptions,

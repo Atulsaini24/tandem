@@ -58,6 +58,11 @@ export interface BenchResult {
   readonly worstFrameMs: number;
   readonly slowFrames: number;
   readonly shapes: number;
+  readonly visibleShapes?: number;
+  readonly renderP95Ms?: number;
+  readonly sceneP95Ms?: number;
+  readonly workerP95Ms?: number;
+  readonly hitTestUs?: number;
   readonly movedPerFrame: number;
 }
 

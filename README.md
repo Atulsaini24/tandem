@@ -52,6 +52,10 @@ links, and an AI that runs on your own machine.
 | **Decks, more** | **Presenter view** in a second window (current and next slide, speaker notes, timer, controls); speaker notes in Studio, written by the AI for its decks; export to **PowerPoint** (with notes) or a **video** |
 | **Calls** | 📹 **Video calls on the board**: camera bubbles you can drag, a glow on whoever's talking, mute and camera toggles; peer-to-peer (WebRTC), the server only relays the setup |
 | **Comments, more** | **Threads** with replies, **@mentions** with autocomplete and a toast when you're mentioned, resolve/reopen, and a **Comments** inbox (open, @me, resolved) |
+| **Private boards** | 🔒 **End-to-end encrypted** boards: every change is encrypted in the browser (AES-GCM-256) before it leaves, and the key lives only in the link's `#k=` part, which browsers never send. The server, database and Redis store and relay ciphertext they can't read |
+| **Live text** | Colored **remote carets** with names inside the text box, anchored to characters so they never jump when someone types earlier; a "… is typing" flag on the canvas; **bold, italic and code** (Ctrl+B / Ctrl+I / Ctrl+`) that merge like the text does |
+| **Peer-to-peer sync** | Edits also travel **browser to browser** over WebRTC data channels (milliseconds on a LAN, and editing continues if the server drops); the server stays the durable log, and every peer's edits are checked like the server would |
+| **Scale** | An **R-tree** spatial index for hit-testing, box selection and snapping, and **viewport culling** in the renderer, built for 50,000+ shapes |
 | **Install** | An installable **app** (PWA): its own window and icon, opens offline, "New board" shortcut |
 | **Mobile** | Phone layout with drawers, a scrolling dock and a floating AI button; pinch to zoom, two-finger pan, double-tap to edit |
 
@@ -133,6 +137,10 @@ Video calls work between browsers that can reach each other directly (same netwo
 localhost). Across the internet, list STUN/TURN servers in `VITE_ICE_SERVERS` (a JSON array
 of `RTCIceServer`s); none are contacted by default. Photo → board needs a vision model:
 `ollama pull gemma3:4b`.
+
+The server compacts open documents every 15 minutes (`GC_INTERVAL_MS`, 0 turns it off).
+Each device holds a 7-day lease; a device that comes back after its lease expired is told
+to reload and its offline edits are replayed on top.
 
 Without `DATABASE_URL` the server keeps documents in memory. Configuration: see
 [`.env.example`](.env.example) and [`apps/server/src/main.ts`](apps/server/src/main.ts).
