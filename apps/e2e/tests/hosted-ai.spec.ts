@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 
 test("without Ollama, the AI and voice commands run on the server's hosted model", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("canvas:tour-done", "1"));
+  // No Ollama here, whatever runs on this machine: its port refuses.
+  await page.route(/^http:\/\/(localhost|127\.0\.0\.1):11434\//, (route) => route.abort("connectionrefused"));
   await page.goto(`/b/ai-${Date.now().toString(36)}`);
   await expect(page.getByRole("banner").getByRole("button", { name: "Synced", exact: true })).toBeVisible();
 

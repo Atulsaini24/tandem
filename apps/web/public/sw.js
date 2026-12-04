@@ -7,6 +7,7 @@
  *   pages      network first, falling back to the cached app shell (so /b/<id> opens offline)
  *   /assets/*  cache first: Vite gives them content hashes, so a cached copy is never stale
  *   the rest   stale-while-revalidate (icons, manifest)
+ *   /demo/*    never: the demo video streams in ranges, and the Cache API can't store those
  */
 const VERSION = "tandem-v1";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
@@ -34,6 +35,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/demo/") || request.headers.has("range")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(

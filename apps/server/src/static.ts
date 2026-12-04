@@ -1,3 +1,4 @@
+import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -24,6 +25,8 @@ const TYPES: Record<string, string> = {
 /**
  * Serve the built web app from the same origin as sync (one service, one URL). Unknown
  * paths fall back to index.html so client-side routes work; paths can't escape `root`.
+ * Media (the demo video) streams with HTTP ranges, which browsers need to seek and
+ * Safari needs to play at all.
  */
 export function staticHandler(rootDir: string) {
   const root = resolve(rootDir);
@@ -44,8 +47,10 @@ export function staticHandler(rootDir: string) {
       res.writeHead(403).end();
       return;
     }
-    const isFile = await stat(file).then((s) => s.isFile(), () => false);
-    if (!isFile) file = join(root, "index.html");
+    const info = await stat(file).catch(() => undefined);
+    if (!info?.isFile()) file = join(root, "index.html");
+    const type = TYPES[extname(file).toLowerCase()] ?? "application/octet-stream";
+    if (info?.isFile() && type.startsWith("video/")) return streamMedia(req, res, file, type, info.size);
     try {
       const body = await readFile(file);
       const hashed = file.includes(`${sep}assets${sep}`);
@@ -58,4 +63,28 @@ export function staticHandler(rootDir: string) {
       res.writeHead(404).end();
     }
   };
+}
+
+/** Send a media file whole or as the byte range asked for (206), streamed from disk. */
+function streamMedia(req: IncomingMessage, res: ServerResponse, file: string, type: string, size: number): void {
+  const headers = { "content-type": type, "accept-ranges": "bytes", "cache-control": "public, max-age=86400" };
+  const match = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
+  if (!match || (!match[1] && !match[2])) {
+    res.writeHead(200, { ...headers, "content-length": size });
+    if (req.method === "HEAD") res.end();
+    else createReadStream(file).pipe(res);
+    return;
+  }
+  // "bytes=a-b", "bytes=a-" or the last n bytes "bytes=-n"
+  let start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  let end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+  if (start >= size || start > end) {
+    res.writeHead(416, { "content-range": `bytes */${size}` }).end();
+    return;
+  }
+  start = Math.max(0, start);
+  end = Math.max(start, end);
+  res.writeHead(206, { ...headers, "content-range": `bytes ${start}-${end}/${size}`, "content-length": end - start + 1 });
+  if (req.method === "HEAD") res.end();
+  else createReadStream(file, { start, end }).pipe(res);
 }

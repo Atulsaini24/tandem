@@ -863,3 +863,12 @@ the server's hosted AI against a fake provider, with no Ollama, ending in notes 
 board. Unit tests cover voice and meeting parsing, 3D spec validation (every preset),
 the AI proxy's translation and rate limits, ICE loading and Cloudflare TURN caching.
 
+
+## D100 — The demo video is recorded from the real app, by script
+A product video goes stale the day the app changes, so it is built, not filmed:
+- Playwright drives Chrome against the live site like a person would, with eased mouse moves, human-paced typing and a visible cursor.
+- Chrome's screencast captures 1080p frames, and scenes mark where to cut a wait or line up the voice.
+- A Python editor does the cuts, layouts, chapter titles, word-timed subtitles, music and mix.
+- The narration uses Microsoft's neural voices, which are free and sound natural.
+
+Only the microphone and the webcams are stand-ins. Everything on screen, the AI's answers included, is the app's real output, so `apps/e2e/demo` can remake the video after any change. The static server streams media in byte ranges, which seeking and Safari need. The service worker leaves `/demo/` alone, because the Cache API can't store partial responses.

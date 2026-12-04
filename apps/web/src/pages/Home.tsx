@@ -8,6 +8,7 @@ import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "rea
 import { newBoardId, upsertBoard } from "../boards";
 import { linkProps, navigate } from "../router";
 import { Icon, Logo, type IconName } from "../ui/kit";
+import { DemoLightbox, DemoVideo, PlayGlyph } from "./home/DemoVideo";
 import { Showcase, TemplateMarquee } from "./home/Showcase";
 import { CHAPTERS } from "./home/story";
 import type { StoryState } from "./home/Scene";
@@ -85,6 +86,7 @@ function Nav() {
         <nav className="ml-6 hidden items-center gap-7 text-[13px] font-semibold text-white/60 md:flex">
           <a href="#story" className="transition-colors hover:text-white">Story</a>
           <a href="#ai" className="transition-colors hover:text-white">AI Studio</a>
+          <a href="#demo" className="transition-colors hover:text-white">Video</a>
           <a href="#features" className="transition-colors hover:text-white">Features</a>
           <a href="#engine" className="transition-colors hover:text-white">Engine</a>
           <button type="button" onClick={() => startDemo("kanban")} className="transition-colors hover:text-white">Live demo</button>
@@ -115,7 +117,7 @@ function Rail({ active, onJump, visible }: { active: number; onJump: (i: number)
   );
 }
 
-function Story({ lenis }: { lenis: React.MutableRefObject<Lenis | null> }) {
+function Story({ lenis, onWatch }: { lenis: React.MutableRefObject<Lenis | null>; onWatch: () => void }) {
   const section = useRef<HTMLElement>(null);
   const story = useRef<StoryState>({ target: 0, t: 0, time: 0, poses: [] });
   const [active, setActive] = useState(0);
@@ -208,6 +210,9 @@ function Story({ lenis }: { lenis: React.MutableRefObject<Lenis | null> }) {
               </Magnetic>
               <Magnetic onClick={() => startDemo()} className="flex h-14 items-center gap-2 rounded-full border border-white/20 bg-white/5 px-7 text-[15px] font-bold text-white backdrop-blur-md hover:bg-white/10">
                 <Icon name="sparkle" className="h-4 w-4 text-[#ff9f7a]" /> Try the live demo
+              </Magnetic>
+              <Magnetic onClick={onWatch} className="flex h-14 items-center gap-2 rounded-full px-5 text-[15px] font-bold text-white/80 hover:text-white">
+                <span className="grid h-8 w-8 place-items-center rounded-full bg-white/15"><PlayGlyph className="ml-0.5 h-3.5 w-3.5" /></span> Watch the video
               </Magnetic>
             </div>
             <p data-hero-fade className="mt-6 text-[12px] font-medium text-white/40">Free · No sign-up · Your data stays on your device</p>
@@ -425,6 +430,7 @@ function FinalCta() {
 
 export default function Home() {
   const lenis = useRef<Lenis | null>(null);
+  const [watching, setWatching] = useState(false);
   useEffect(() => {
     document.title = "Tandem — the canvas that never loses a thought";
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -444,13 +450,15 @@ export default function Home() {
   return (
     <div className="theme-dark min-h-full bg-[#05060a] text-white">
       <Nav />
-      <Story lenis={lenis} />
+      <Story lenis={lenis} onWatch={() => setWatching(true)} />
+      <DemoVideo />
       <Numbers />
       <Showcase />
       <Features />
       <TemplateMarquee onOpen={(id) => startDemo(id)} />
       <Engine />
       <FinalCta />
+      <DemoLightbox open={watching} onClose={() => setWatching(false)} />
       <footer className="border-t border-white/10 px-5 py-10 text-[12px] text-white/40">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
           <span className="flex items-center gap-2">

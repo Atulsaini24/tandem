@@ -139,6 +139,8 @@ localhost). Across the internet, list STUN/TURN servers in `VITE_ICE_SERVERS` (a
 of `RTCIceServer`s); none are contacted by default. Photo → board needs a vision model:
 `ollama pull gemma3:4b`.
 
+**Demo video.** The landing page plays a short tour of every feature. It's recorded from the live app by script, with narration, subtitles and music, so it can be remade after any change. See `apps/e2e/demo/README.md`.
+
 **Hosted AI and calls on any network (optional).** Without Ollama, the AI and voice run
 on the sync server's hosted model: set `AI_API_KEY` (a free [Groq](https://console.groq.com)
 key works; any OpenAI-compatible provider via `AI_BASE_URL` / `AI_MODEL`). The key stays on

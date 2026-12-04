@@ -1,0 +1,105 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1600px; height: 900px; overflow: hidden; background: #05060a; }
+  body { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; color: #fff; }
+  .stage { position: absolute; inset: 0; overflow: hidden; }
+  .blob { position: absolute; border-radius: 50%; filter: blur(90px); opacity: 0; }
+  .b1 { width: 720px; height: 720px; left: -160px; top: -220px; background: #2f63ff; }
+  .b2 { width: 640px; height: 640px; right: -140px; bottom: -260px; background: #ef6b3a; }
+  .b3 { width: 520px; height: 520px; left: 540px; top: 420px; background: #7b55e7; }
+  .grid { position: absolute; inset: -40px; background-image: radial-gradient(rgba(255,255,255,.16) 1.3px, transparent 1.4px); background-size: 34px 34px; opacity: 0; mask-image: radial-gradient(ellipse at center, #000 30%, transparent 75%); }
+  .center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .lockup { display: flex; align-items: center; gap: 30px; }
+  .logo { position: relative; width: 112px; height: 112px; }
+  .sq { position: absolute; width: 70px; height: 70px; border-radius: 20px; opacity: 0; }
+  .sq.a { left: 0; top: 0; background: #2f63ff; box-shadow: 0 10px 40px rgba(47,99,255,.6); }
+  .sq.b { right: 0; bottom: 0; background: #ef6b3a; box-shadow: 0 10px 40px rgba(239,107,58,.6); mix-blend-mode: screen; }
+  .word { font-size: 132px; font-weight: 700; letter-spacing: -4px; display: flex; }
+  .word span { display: inline-block; opacity: 0; }
+  .tag { margin-top: 26px; font-family: Georgia, "Cambria", serif; font-size: 52px; letter-spacing: -0.5px; opacity: 0; }
+  .tag em { background: linear-gradient(90deg, #6f95ff, #b48cff 50%, #ff9a6b); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .cursor { position: absolute; display: flex; align-items: flex-start; gap: 4px; opacity: 0; }
+  .cursor .name { margin-top: 20px; padding: 5px 12px; border-radius: 10px; font-size: 18px; font-weight: 600; }
+  .note { position: absolute; width: 170px; height: 120px; border-radius: 12px; padding: 14px; font-size: 17px; font-weight: 600; color: #222; box-shadow: 0 16px 40px rgba(0,0,0,.45); opacity: 0; }
+  .chips { margin-top: 46px; display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; max-width: 1180px; }
+  .chip { padding: 11px 22px; border-radius: 999px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); font-size: 21px; font-weight: 600; opacity: 0; backdrop-filter: blur(6px); }
+  .cta { margin-top: 48px; padding: 20px 40px; border-radius: 999px; background: #fff; color: #0b0c12; font-size: 30px; font-weight: 700; opacity: 0; box-shadow: 0 0 60px rgba(111,149,255,.55); }
+  .cta b { color: #2f63ff; }
+  .small { margin-top: 22px; font-size: 21px; color: rgba(255,255,255,.62); opacity: 0; }
+  .fade { position: absolute; inset: 0; background: #05060a; opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body data-which="__WHICH__">
+<div class="stage" id="stage">
+  <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+  <div class="grid"></div>
+  <div class="note" id="n1" style="left:190px;top:170px;background:#ffd166;transform:rotate(-6deg)">Works offline</div>
+  <div class="note" id="n2" style="right:200px;top:150px;background:#a7e3b5;transform:rotate(5deg)">AI boards</div>
+  <div class="note" id="n3" style="left:250px;bottom:150px;background:#c9b6ff;transform:rotate(4deg)">Live with your team</div>
+  <div class="note" id="n4" style="right:230px;bottom:170px;background:#ffb4c8;transform:rotate(-4deg)">Voice &amp; video</div>
+  <div class="center" id="center">
+    <div class="lockup">
+      <div class="logo"><div class="sq a"></div><div class="sq b"></div></div>
+      <div class="word" id="word"></div>
+    </div>
+    <div class="tag" id="tag">Think together. <em>Even offline.</em></div>
+    <div class="chips" id="chips"></div>
+    <div class="cta" id="cta">Try it free → <b>tandem-sg.onrender.com</b></div>
+    <div class="small" id="small">Open source · github.com/Atulsaini24/tandem</div>
+  </div>
+  <div class="cursor" id="c1" style="left:0;top:0"><svg width="30" height="30" viewBox="0 0 26 26"><path d="M3 2 L3 21 L8.2 16.4 L11.6 24 L15 22.5 L11.7 15 L19 15 Z" fill="#2f63ff" stroke="#fff" stroke-width="1.6"/></svg><div class="name" style="background:#2f63ff">Aditi</div></div>
+  <div class="cursor" id="c2" style="left:0;top:0"><svg width="30" height="30" viewBox="0 0 26 26"><path d="M3 2 L3 21 L8.2 16.4 L11.6 24 L15 22.5 L11.7 15 L19 15 Z" fill="#ef6b3a" stroke="#fff" stroke-width="1.6"/></svg><div class="name" style="background:#ef6b3a">Rahul</div></div>
+  <div class="fade" id="fade"></div>
+</div>
+<script>
+  const which = document.body.dataset.which;
+  const $ = (s) => document.querySelector(s);
+  const word = $("#word");
+  for (const ch of "Tandem") { const s = document.createElement("span"); s.textContent = ch; word.append(s); }
+  const chips = ["Real-time sync", "Works offline", "AI boards & plans", "Voice commands", "Video calls", "Dashboards, decks & 3D", "Time travel", "Phone ready"];
+  if (which === "outro") for (const c of chips) { const d = document.createElement("div"); d.className = "chip"; d.textContent = c; $("#chips").append(d); }
+  else { $("#cta").remove(); $("#small").remove(); }
+  if (which === "outro") document.querySelectorAll(".note,.cursor").forEach((n) => n.remove());
+
+  const ease = "cubic-bezier(.2,.8,.2,1)";
+  const spring = "cubic-bezier(.34,1.56,.64,1)";
+  const anim = (el, frames, delay, dur, easing = ease) => el && el.animate(frames, { delay, duration: dur, easing, fill: "both" });
+
+  window.play = () => {
+    // Background: blobs breathe and drift the whole time.
+    document.querySelectorAll(".blob").forEach((b, i) => {
+      anim(b, [{ opacity: 0, transform: "scale(.7)" }, { opacity: 0.55, transform: "scale(1)" }], 0, 1400);
+      b.animate([{ translate: "0 0" }, { translate: `${[60, -70, 40][i]}px ${[40, -30, -50][i]}px` }], { duration: 9000, direction: "alternate", iterations: 2, easing: "ease-in-out" });
+    });
+    anim($(".grid"), [{ opacity: 0 }, { opacity: 1 }], 200, 1600);
+    const base = which === "intro" ? 500 : 300;
+    anim($(".sq.a"), [{ opacity: 0, transform: "translate(-260px,-40px) rotate(-90deg) scale(.4)" }, { opacity: 1, transform: "none" }], base, 900, spring);
+    anim($(".sq.b"), [{ opacity: 0, transform: "translate(260px,40px) rotate(90deg) scale(.4)" }, { opacity: 1, transform: "none" }], base + 120, 900, spring);
+    [...word.children].forEach((s, i) => anim(s, [{ opacity: 0, transform: "translateY(60px)", filter: "blur(14px)" }, { opacity: 1, transform: "none", filter: "blur(0)" }], base + 700 + i * 70, 700));
+    anim($("#tag"), [{ opacity: 0, transform: "translateY(24px)", filter: "blur(10px)" }, { opacity: 1, transform: "none", filter: "blur(0)" }], base + 1700, 900);
+    if (which === "intro") {
+      ["#n1", "#n2", "#n3", "#n4"].forEach((n, i) => {
+        const el = $(n), r = el.style.transform;
+        anim(el, [{ opacity: 0, transform: `${r} translateY(50px) scale(.8)` }, { opacity: 0.92, transform: `${r}` }], 2600 + i * 180, 800, spring);
+        el.animate([{ translate: "0 0" }, { translate: `0 ${i % 2 ? -10 : 10}px` }], { delay: 3400, duration: 1800, direction: "alternate", iterations: 3, easing: "ease-in-out" });
+      });
+      anim($("#c1"), [{ opacity: 0, transform: "translate(120px,820px)" }, { opacity: 1, transform: "translate(520px,560px)" }], 3300, 1500);
+      anim($("#c2"), [{ opacity: 0, transform: "translate(1500px,90px)" }, { opacity: 1, transform: "translate(1080px,300px)" }], 3600, 1500);
+      anim($("#center"), [{ transform: "scale(1)" }, { transform: "scale(1.06)" }], 1500, 6000, "ease-in-out");
+      anim($("#stage"), [{ transform: "scale(1)" }, { transform: "scale(1.12)" }], 6400, 1200, "cubic-bezier(.6,0,.8,.4)");
+      anim($("#fade"), [{ opacity: 0 }, { opacity: 1 }], 6800, 800);
+    } else {
+      [...$("#chips").children].forEach((c, i) => anim(c, [{ opacity: 0, transform: "translateY(20px) scale(.9)" }, { opacity: 1, transform: "none" }], 2300 + i * 110, 600, spring));
+      anim($("#cta"), [{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "none" }], 3500, 800, spring);
+      $("#cta").animate([{ boxShadow: "0 0 30px rgba(111,149,255,.35)" }, { boxShadow: "0 0 80px rgba(111,149,255,.75)" }], { delay: 4300, duration: 1100, direction: "alternate", iterations: 3, easing: "ease-in-out" });
+      anim($("#small"), [{ opacity: 0 }, { opacity: 1 }], 4100, 800);
+      anim($("#fade"), [{ opacity: 0 }, { opacity: 1 }], 7400, 800);
+    }
+  };
+</script>
+</body>
+</html>
