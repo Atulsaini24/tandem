@@ -1,6 +1,7 @@
 import { StrictMode, Suspense, lazy, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { watchSystemTheme } from "./canvas/theme";
+import { startAccountSync } from "./account";
 import { useRoute } from "./router";
 import { registerPwa } from "./pwa";
 import { useUiStore } from "./state/ui-store";
@@ -10,6 +11,8 @@ import "./styles.css";
 const Home = lazy(() => import("./pages/Home"));
 const Boards = lazy(() => import("./pages/Boards"));
 const Board = lazy(() => import("./pages/Board"));
+const AccountDialog = lazy(() => import("./ui/Account").then((m) => ({ default: m.AccountDialog })));
+const ResetPassword = lazy(() => import("./ui/Account").then((m) => ({ default: m.ResetPassword })));
 
 function Root() {
   const route = useRoute();
@@ -29,11 +32,16 @@ function Root() {
       {route.page === "home" && <Home />}
       {route.page === "boards" && <Boards />}
       {route.page === "board" && <Board key={route.docId} route={route} />}
+      {route.page === "resetPassword" && <ResetPassword />}
+      <Suspense fallback={null}>
+        <AccountDialog />
+      </Suspense>
     </Suspense>
   );
 }
 
 registerPwa();
+startAccountSync();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root element missing");

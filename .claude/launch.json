@@ -18,6 +18,13 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--filter", "@canvas/server", "dev"],
       "port": 8787
+    },
+    {
+      "name": "sync-accounts",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@canvas/server", "dev"],
+      "env": { "BETTER_AUTH_SECRET": "local-dev-only-secret-never-used-in-production" },
+      "port": 8787
     }
   ]
 }

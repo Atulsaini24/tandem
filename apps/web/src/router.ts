@@ -6,10 +6,12 @@ import { useSyncExternalStore } from "react";
  *   /            the homepage (scroll story)
  *   /boards      your boards + templates
  *   /b/:id       a board (?template=… fills a new one, ?mode=view opens it read-only)
+ *   /reset-password?token=…   where a password-reset email lands
  */
 export type Route =
   | { readonly page: "home" }
   | { readonly page: "boards" }
+  | { readonly page: "resetPassword" }
   | {
       readonly page: "board";
       readonly docId: string;
@@ -26,6 +28,7 @@ export function parseRoute(pathname: string, search: string, hash = ""): Route {
   const legacy = params.get("doc"); // old links: /?doc=<id>
   if (pathname === "/" && legacy && DOC_ID.test(legacy)) return board(legacy, params, hash);
   if (pathname === "/boards" || pathname === "/boards/") return { page: "boards" };
+  if (pathname === "/reset-password") return { page: "resetPassword" };
   const match = /^\/b\/([^/]+)\/?$/.exec(pathname);
   if (match?.[1] && DOC_ID.test(decodeURIComponent(match[1]))) return board(decodeURIComponent(match[1]), params, hash);
   return { page: "home" };

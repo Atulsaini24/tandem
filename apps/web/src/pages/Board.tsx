@@ -18,6 +18,7 @@ import { Reveal } from "../ui/Reveal";
 import { SlideTextEdit } from "../ui/SlideTextEdit";
 import { Scenes3D } from "../ui/Scenes3D";
 import { ShareDialog } from "../ui/ShareDialog";
+import { NoAccess } from "../ui/Account";
 import { Studio } from "../ui/Studio";
 import { Overlays } from "../ui/Overlays";
 import { BranchBar } from "../ui/BranchBar";
@@ -65,6 +66,7 @@ export default function Board({ route }: { route: Extract<Route, { page: "board"
   const presenting = useUiStore((s) => s.presenting !== undefined);
   const aiOpen = useUiStore((s) => s.aiOpen);
   const galleryOpen = useUiStore((s) => s.galleryOpen);
+  const syncError = useUiStore((s) => s.sync.error);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -205,6 +207,7 @@ export default function Board({ route }: { route: Extract<Route, { page: "board"
       />
       <ShareDialog editor={editor} open={shareOpen} onClose={() => setShareOpen(false)} />
       <Tour ready={editor !== null} />
+      {syncError?.includes("private board") && <NoAccess reason={syncError} />}
     </div>
   );
 }

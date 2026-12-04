@@ -60,6 +60,21 @@ export function upsertBoard(id: string, patch: Partial<Omit<BoardEntry, "id">>):
   save([next, ...boards.filter((b) => b.id !== id)]);
 }
 
+/** Fold in boards from elsewhere (the account's list): newer wins, a known thumbnail is kept. */
+export function mergeBoards(incoming: readonly BoardEntry[]): void {
+  const boards = new Map(listBoards().map((b) => [b.id, b]));
+  let changed = false;
+  for (const board of incoming) {
+    if (!DOC_ID_PATTERN.test(board.id)) continue;
+    const local = boards.get(board.id);
+    if (local && local.updatedAt >= board.updatedAt) continue;
+    const thumb = board.thumb ?? local?.thumb;
+    boards.set(board.id, { ...board, ...(thumb ? { thumb } : {}), createdAt: local?.createdAt ?? board.createdAt });
+    changed = true;
+  }
+  if (changed) save([...boards.values()].sort((a, b) => b.updatedAt - a.updatedAt));
+}
+
 export function removeBoard(id: string): void {
   save(listBoards().filter((b) => b.id !== id));
 }

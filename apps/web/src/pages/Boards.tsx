@@ -11,6 +11,8 @@ import { useUiStore } from "../state/ui-store";
 import { Icon, Logo, softSpring, spring } from "../ui/kit";
 import { TemplateGallery } from "../ui/TemplateGallery";
 import { ThemeToggle } from "../ui/ThemeToggle";
+import { AccountButton } from "../ui/Account";
+import { claimIfSignedIn } from "../account";
 
 const svgUrl = (svg: string): string => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 
@@ -23,6 +25,7 @@ function templatePreview(template: Template, dark: boolean): string {
 function openNew(template?: string, isPrivate = false): void {
   const id = newBoardId();
   upsertBoard(id, { title: template ? (TEMPLATES.find((t) => t.id === template)?.name ?? "Untitled board") : isPrivate ? "Private board" : "Untitled board" });
+  claimIfSignedIn(id);
   const hash = isPrivate ? `#k=${generatePrivateKey()}` : "";
   const query = template ? `?template=${template}` : isPrivate ? "?private=1" : "";
   navigate(`/b/${id}${query}${hash}`);
@@ -133,6 +136,7 @@ export default function Boards() {
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search boards" className="h-10 w-full rounded-xl border border-line bg-field pl-9 pr-3 text-[13px] text-ink outline-none focus:border-accent" />
           </div>
           <ThemeToggle />
+          <AccountButton />
           <motion.button
             type="button"
             whileHover={{ y: -1 }}

@@ -82,6 +82,8 @@ function LinkRow({ label, hint, url, icon }: { label: string; hint: string; url:
   );
 }
 
+import { BoardAccessSection } from "./Account";
+
 export function ShareDialog({ editor, open, onClose }: { editor: Editor | null; open: boolean; onClose: () => void }) {
   const [links, setLinks] = useState<Links | undefined>();
   const docId = editor?.docId;
@@ -106,7 +108,7 @@ export function ShareDialog({ editor, open, onClose }: { editor: Editor | null; 
             exit={{ y: -8, opacity: 0 }}
             transition={spring}
             onPointerDown={(e) => e.stopPropagation()}
-            className={`w-[400px] max-w-full space-y-3 p-4 ${panel} bg-paper`}
+            className={`max-h-[calc(100%-88px)] w-[400px] max-w-full space-y-3 overflow-y-auto p-4 ${panel} bg-paper`}
           >
             <div className="flex items-center justify-between">
               <h2 className="text-[15px] font-bold text-ink">Share this board</h2>
@@ -114,6 +116,7 @@ export function ShareDialog({ editor, open, onClose }: { editor: Editor | null; 
                 <Icon name="close" className="h-4 w-4" />
               </button>
             </div>
+            {docId && !editor?.isPrivate && <BoardAccessSection docId={docId} />}
             {!links && <div className="h-40 animate-pulse rounded-2xl bg-canvas" />}
             {links && (
               <>

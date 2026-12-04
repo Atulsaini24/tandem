@@ -5,6 +5,7 @@ import { linkProps } from "../router";
 import { useUiStore } from "../state/ui-store";
 import { Icon, IconButton, Logo, hexColor, initials, panel, spring } from "./kit";
 import { ThemeToggle } from "./ThemeToggle";
+import { AccountButton } from "./Account";
 
 function describe(status: string, pending: number, wantOnline: boolean, readOnly: boolean, error?: string) {
   if (error && /encrypted private board/.test(error)) return { label: "Needs the key", dot: "bg-bad", pulse: false };
@@ -306,6 +307,7 @@ export function TopBar({ editor, onShare }: { editor: Editor | null; onShare: ()
           <div className="hidden sm:block">
             <ThemeToggle compact />
           </div>
+          <AccountButton compact />
         </div>
       </motion.header>
       <AnimatePresence>
