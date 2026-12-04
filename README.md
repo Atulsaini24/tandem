@@ -52,6 +52,7 @@ links, and an AI that runs on your own machine.
 | **Decks, more** | **Presenter view** in a second window (current and next slide, speaker notes, timer, controls); speaker notes in Studio, written by the AI for its decks; export to **PowerPoint** (with notes) or a **video** |
 | **Calls** | 📹 **Video calls on the board**: camera bubbles you can drag, a glow on whoever's talking, mute and camera toggles; peer-to-peer (WebRTC), the server only relays the setup |
 | **Comments, more** | **Threads** with replies, **@mentions** with autocomplete and a toast when you're mentioned, resolve/reopen, and a **Comments** inbox (open, @me, resolved) |
+| **Accounts (optional)** | Sign in with **email, Google or GitHub** to have your board list on every device and your name on your cursor. Boards you create are yours: choose **who can open them** (anyone with the link can edit, can view, or only people you invite) and **invite by email** as editor or viewer; removing someone closes their open connection at once. Guests keep working exactly as before, offline included |
 | **Private boards** | 🔒 **End-to-end encrypted** boards: every change is encrypted in the browser (AES-GCM-256) before it leaves, and the key lives only in the link's `#k=` part, which browsers never send. The server, database and Redis store and relay ciphertext they can't read |
 | **Live text** | Colored **remote carets** with names inside the text box, anchored to characters so they never jump when someone types earlier; a "… is typing" flag on the canvas; **bold, italic and code** (Ctrl+B / Ctrl+I / Ctrl+`) that merge like the text does |
 | **Peer-to-peer sync** | Edits also travel **browser to browser** over WebRTC data channels (milliseconds on a LAN, and editing continues if the server drops); the server stays the durable log, and every peer's edits are checked like the server would |
@@ -148,6 +149,13 @@ the server and each visitor is rate limited. For video calls between phones on s
 mobile networks, add a TURN relay: `TURN_CF_KEY_ID` + `TURN_CF_API_TOKEN` (Cloudflare's free
 TURN) or `TURN_URLS` / `TURN_USERNAME` / `TURN_CREDENTIAL`. The server hands browsers
 short-lived logins at `/ice`. See `.env.example`.
+
+**Accounts (optional).** Set `BETTER_AUTH_SECRET` on the server to turn on sign-in
+(Better Auth; users, sessions and board access are stored in the same Postgres, or in memory
+without `DATABASE_URL`). Google and GitHub sign-in appear when their OAuth keys are set,
+and "Forgot password?" when `RESEND_API_KEY` is. Locally: run the `sync-accounts` launch
+configuration, or `BETTER_AUTH_SECRET=anything-32-chars-long pnpm dev`; Vite proxies `/api`
+to the server so the session cookie is same-origin. See `.env.example`.
 
 The server compacts open documents every 15 minutes (`GC_INTERVAL_MS`, 0 turns it off).
 Each device holds a 7-day lease; a device that comes back after its lease expired is told

@@ -893,3 +893,25 @@ Viewers called that cut "stuck". The frames were smooth, but 42% of the running 
 - footage runs on past a scene's end mark instead of freezing on its last frame.
 
 The capture stays at 1.2× pixel density: more density costs frames (1.6× gave 25 fps), and the window frame leaves room to zoom about 14% with no loss. For the landing page, the build also writes the chapters, Hindi subtitles, a 720p copy and a WebM for phones, and a silent loop that plays until someone presses play.
+
+## D101 — Accounts are optional, and the link still works
+Tandem started as "the link is the key", and that stays the default: a guest can open, edit and share a board with no account, offline included. Accounts add three things on top: your board list on every device, your name on your cursor, and control over who may open boards you own.
+- **Better Auth**, on the sync server. It is open source and stores users and sessions in the same Neon Postgres, so there's no second service to pay for or trust. Email + password, Google and GitHub; each sign-in method appears only when its keys are set, and the whole feature is off without `BETTER_AUTH_SECRET`.
+- **Access is checked where the data flows.** The WebSocket upgrade carries the session cookie, and HELLO waits for the access check before joining the room. Owner and invited members get their role. Everyone else gets the board's general-access rule: edit, view or none. A board nobody owns stays open, exactly as before. A change of access re-checks the room's open connections at once, so a removed person is cut off, not just refused next time.
+- **New boards are owned by whoever creates them, signed in**, with general access left at "anyone with the link can edit", so nothing changes until the owner tightens it. Signed `?token=` links (D041) still work and win when present.
+- **My boards** syncs the dashboard's list (title, size, star, thumbnail), not the boards themselves: those already sync by id. The first sign-in on a device uploads that device's boards once; after that a board missing from the account was removed on purpose.
+- **Safety:** cookies are same-site; account writes refuse cross-site requests; bodies are capped at 100 KB; private (E2EE) boards keep their key in the link, so ownership controls who connects, never who can read.
+
+## D102 — Two people typing in one note keep both their words
+Notes were already backed by the Fugue text CRDT, but the note editor sent its whole text, and the document diffed that against the note's latest text. Letters someone else typed in the ~150 ms since the box last refreshed looked like deletions, so the last writer erased them.
+
+Now each edit says what it started from. The document diffs that base against the editor's text, which is the editor's own change. It replays that change on top of the current text:
+- Their insert always survives. A delete around it is split into the part on each side.
+- An ambiguous change ("two " or " two" out of "one two three") slides to the spot clear of the other person's edit.
+- The open text box merges incoming text the same way, so letters not yet sent aren't lost, and carets shift past text inserted before them.
+
+A property test checks thousands of random triples, and an e2e test has two browsers type into one note at once. It fails on the old code.
+
+## D103 — Text stays sharp when zoomed in
+Labels are drawn into textures at 2 px per world unit, so they blurred past 2× zoom. MSDF fonts would fix that at any zoom, but they would mean a font atlas, a shader and a different look for emoji and rich text. Instead, once the camera rests (160 ms), the labels on screen are redrawn at the zoom's resolution. It moves in steps (2, 3, 4, 6, 8, 12), so small zooms redraw nothing, and each texture is capped at 4096 px. Shapes that scroll into view catch up as they mount. Zooming back out lowers the resolution again, which frees the memory.
+

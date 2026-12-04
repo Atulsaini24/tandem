@@ -21,17 +21,19 @@ the current milestone passes its gate.
 - **Named versions:** let people label a version ("before the redesign") and jump to it.
 - **Coalesce drag deltas in the outbox:** a drag pushes ~60 deltas/s. Consecutive LWW writes
   to the same keys could be merged before sending.
-- **Collaborative text inside notes:** text now streams to others as you type (every
-  ~150ms), but labels are still last-writer-wins strings: two people typing in the SAME note
-  at the same moment → one wins. The Fugue text CRDT (M3) is built and tested; wiring it into
-  notes (per-character inserts, remote carets) is the next step.
-- **Text rendering at high zoom:** labels are canvas text textures and blur when zoomed far
-  in. Use MSDF/bitmap fonts, or re-render at zoom thresholds.
+- **Note edits as keystrokes:** the note editor sends "my change since the text I last saw"
+  and the document replays it on top of others' typing (D102). Sending the browser's own
+  input events (beforeinput) as Fugue operations would remove the last guesswork, when two
+  people edit overlapping words.
 - **AI: smarter organize:** gemma3:4b sometimes uses many columns for few notes (6 for 8).
   Steer with a "max columns ≈ notes/2" hint, or let the user pick the columns.
 - **AI: model choice in the UI** (env vars only today: VITE_OLLAMA_URL, VITE_OLLAMA_MODEL).
-- **Sign-in UI:** the server verifies tokens, and the web app passes `?token=` (viewers get a
-  read-only UI), but there's no login screen or token-issuing backend yet.
+- **Access changes across instances:** removing someone from a board closes their open
+  connection on this server instance only; with several instances, publish the change on the
+  Redis bus too. (Production runs one instance.)
+- **Accounts, more:** an account page (change name, password, delete account), transfer a
+  board's ownership, invite people who don't have an account yet (pending invites by email),
+  and an e2e test of the sign-in screens.
 - **Mobile layout:** the toolbar adapts down to ~800px; phones need a compact toolbar and
   touch gestures (pinch-zoom, two-finger pan).
 - **Stale remote presence:** if an instance crashes, its clients' cursors stay visible on
