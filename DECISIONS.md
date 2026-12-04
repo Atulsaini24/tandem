@@ -872,3 +872,11 @@ A product video goes stale the day the app changes, so it is built, not filmed:
 - The narration uses Microsoft's neural voices, which are free and sound natural.
 
 Only the microphone and the webcams are stand-ins. Everything on screen, the AI's answers included, is the app's real output, so `apps/e2e/demo` can remake the video after any change. The static server streams media in byte ranges, which seeking and Safari need. The service worker leaves `/demo/` alone, because the Cache API can't store partial responses.
+
+The first cut looked choppy. Chrome's screencast sends a frame only when it can, and under load that dropped to 8 frames a second in the call scene. Waits squeezed tenfold also looked like jumps. The fixes:
+- **Capture:** frames are acknowledged before they are saved, so Chrome never waits on the disk.
+- **Edit:** frames that arrive late during motion are blended with the next one.
+- **Cuts:** a cut or a long wait inside a scene becomes a half-second dissolve.
+- **Titles:** the title and feature cards use only Web Animations. They are paused and stepped frame by frame, then screenshotted, so they are perfectly smooth.
+
+Each feature opens with a "Main feature 03 / 09" card, timed to the beat of the music. Under the card, the outgoing scene pushes in and sinks into a blurred brand veil, then the next one comes into focus. The music is a licensed Mixkit track. It is downloaded for the build, not kept in the repo.

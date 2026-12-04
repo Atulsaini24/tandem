@@ -2,17 +2,107 @@
   "voice": "en-US-AndrewMultilingualNeural",
   "rate": "-4%",
   "scenes": [
-    { "id": "intro", "text": "Meet Tandem. A whiteboard for thinking together... even when the internet doesn't cooperate." },
-    { "id": "build", "text": "Start with a blank board. Drop a sticky note, type your idea, and connect it to the next one. It's quick, it's simple, and it just feels right." },
-    { "id": "collab", "text": "Share the link, and your team is in. You see everyone's cursors, and every edit shows up live, on every screen." },
-    { "id": "offline", "text": "Now, here's the magic. Your Wi-Fi drops? Keep working. Your teammate keeps working too. And the moment you're back online, Tandem merges everything. Nothing lost. No conflicts." },
-    { "id": "ai", "text": "Stuck on a blank page? Just describe what you need. The AI builds a full plan, with sections, tasks, owners and dates, right on your board." },
-    { "id": "voice", "text": "Or don't even type. Just say it, and Tandem turns your words into notes on the board." },
-    { "id": "studio", "text": "Need something more polished? Build live dashboards, slide decks, and interactive 3D scenes, all on the same canvas." },
-    { "id": "call", "text": "And when it's easier to talk it through, start a video call, right inside the board." },
-    { "id": "history", "text": "Made a mistake? Slide back through every change, and bring back any version." },
-    { "id": "phone", "text": "It works on your phone too, and installs just like an app." },
-    { "id": "outro", "text": "Tandem. Think together, even offline. Try it free today." }
+    {
+      "id": "intro",
+      "text": "Meet Tandem. A whiteboard for thinking together... even when the internet doesn't cooperate."
+    },
+    {
+      "id": "build",
+      "text": "Start with a blank board. Drop a sticky note, type your idea, and connect it to the next one. It's quick, it's simple, and it just feels right."
+    },
+    {
+      "id": "collab",
+      "text": "Share the link, and your team is in. You see everyone's cursors, and every edit shows up live, on every screen."
+    },
+    {
+      "id": "offline",
+      "text": "Now, here's the magic. Your Wi-Fi drops? Keep working. Your teammate keeps working too. And the moment you're back online, Tandem merges everything. Nothing lost. No conflicts."
+    },
+    {
+      "id": "ai",
+      "text": "Stuck on a blank page? Just describe what you need. The AI builds a full plan, with sections, tasks, owners and dates, right on your board."
+    },
+    {
+      "id": "voice",
+      "text": "Or don't even type. Just say it, and Tandem turns your words into notes on the board."
+    },
+    {
+      "id": "studio",
+      "text": "Need something more polished? Build live dashboards, slide decks, and interactive 3D scenes, all on the same canvas."
+    },
+    {
+      "id": "call",
+      "text": "And when it's easier to talk it through, start a video call, right inside the board."
+    },
+    {
+      "id": "history",
+      "text": "Made a mistake? Slide back through every change, and bring back any version."
+    },
+    {
+      "id": "phone",
+      "text": "It works on your phone too, and installs just like an app."
+    },
+    {
+      "id": "outro",
+      "text": "Tandem. Think together, even offline. Try it free today."
+    }
   ],
-  "command": { "voice": "en-IN-NeerjaNeural", "text": "Add three notes with sponsor ideas for our tech fest." }
+  "command": {
+    "voice": "en-IN-NeerjaNeural",
+    "text": "Add three notes with sponsor ideas for our tech fest."
+  },
+  "cards": [
+    {
+      "id": "build",
+      "title": "Build your board",
+      "line": "Notes, shapes and connectors in seconds."
+    },
+    {
+      "id": "collab",
+      "title": "Real-time collaboration",
+      "line": "Every cursor. Every edit. Live."
+    },
+    {
+      "id": "offline",
+      "title": "Works offline",
+      "line": "Keep working. It all merges when you're back."
+    },
+    {
+      "id": "ai",
+      "title": "AI that builds your board",
+      "line": "Describe it. Get a full plan."
+    },
+    {
+      "id": "voice",
+      "title": "Voice commands",
+      "line": "Say it, and it's on the board."
+    },
+    {
+      "id": "studio",
+      "title": "Dashboards, decks & 3D",
+      "line": "Present right from the canvas."
+    },
+    {
+      "id": "call",
+      "title": "Video calls",
+      "line": "Talk it through, inside the board."
+    },
+    {
+      "id": "history",
+      "title": "Time travel",
+      "line": "Every change saved. Bring any version back."
+    },
+    {
+      "id": "phone",
+      "title": "On your phone",
+      "line": "Installs like an app. No store needed."
+    }
+  ],
+  "music": {
+    "file": "music/track.mp3",
+    "title": "Your Breath",
+    "by": "Eugenio Mininni",
+    "source": "https://mixkit.co/free-stock-music/corporate-music/",
+    "license": "Mixkit Stock Music Free License"
+  }
 }

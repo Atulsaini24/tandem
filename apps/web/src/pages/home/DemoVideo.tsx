@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 /** The product video (made by apps/e2e/demo from the real app). Streamed, never preloaded. */
 export const DEMO_SRC = "/demo/tandem-demo.mp4";
 export const DEMO_POSTER = "/demo/tandem-demo.jpg";
-export const DEMO_LENGTH = "1:38";
+export const DEMO_LENGTH = "1:59";
 
 function PlayGlyph({ className = "" }: { className?: string }) {
   return (
@@ -78,7 +78,7 @@ export function DemoLightbox({ open, onClose }: { open: boolean; onClose: () => 
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div role="dialog" aria-modal="true" aria-label="Tandem demo video" onClick={onClose} className="fixed inset-0 z-[100] grid place-items-center bg-black/85 p-3 backdrop-blur-md sm:p-8">
+    <div role="dialog" aria-modal="true" aria-label="Tandem demo video" onClick={onClose} className="fixed inset-0 z-[100] grid place-items-center bg-[#05060a]/95 p-3 sm:p-8">
       <motion.video
         initial={{ opacity: 0, scale: 0.94 }}
         animate={{ opacity: 1, scale: 1 }}

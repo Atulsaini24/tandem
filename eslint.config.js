@@ -3,7 +3,7 @@ import tseslint from "typescript-eslint";
 
 // The demo-video scripts are plain Node + in-page browser code (no TypeScript, no bundler).
 const demoGlobals = Object.fromEntries(
-  ["process", "Buffer", "console", "setTimeout", "setInterval", "clearTimeout", "URL", "document", "window", "navigator", "innerWidth", "innerHeight", "devicePixelRatio", "HTMLVideoElement", "localStorage"].map((name) => [name, "readonly"]),
+  ["process", "Buffer", "console", "setTimeout", "setInterval", "clearTimeout", "URL", "document", "window", "navigator", "innerWidth", "innerHeight", "devicePixelRatio", "HTMLVideoElement", "localStorage", "requestAnimationFrame"].map((name) => [name, "readonly"]),
 );
 
 export default tseslint.config(

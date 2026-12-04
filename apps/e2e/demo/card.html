@@ -1,0 +1,92 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<!--
+  "Main feature" card shown between scenes. Transparent: the editor lays it over the video,
+  which it blurs, darkens and zooms underneath. Rendered frame by frame (rec.mjs renderFrames),
+  so every animation here must use the Web Animations API. Timing: in 0–0.75s, exit 1.45–1.85s.
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1600px; height: 900px; overflow: hidden; background: transparent; }
+  body { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; color: #fff; }
+  .card { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .sweep { position: absolute; top: -20%; bottom: -20%; width: 360px; left: 50%; margin-left: -180px; transform: skewX(-18deg); background: linear-gradient(90deg, transparent, rgba(111,149,255,.0) 10%, rgba(140,170,255,.38) 45%, rgba(255,170,130,.32) 60%, transparent); filter: blur(18px); opacity: 0; }
+  .num { position: absolute; font-size: 470px; font-weight: 800; letter-spacing: -24px; line-height: 1; color: transparent; -webkit-text-stroke: 2px rgba(160,185,255,.20); opacity: 0; }
+  .eyebrow { display: flex; align-items: center; gap: 12px; padding: 10px 20px 10px 16px; border-radius: 999px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.18); font-size: 19px; font-weight: 700; letter-spacing: 3px; text-transform: uppercase; opacity: 0; }
+  .eyebrow .dot { width: 11px; height: 11px; border-radius: 50%; background: linear-gradient(135deg, #2f63ff, #ef6b3a); box-shadow: 0 0 14px rgba(111,149,255,.9); }
+  .eyebrow b { color: #9fb8ff; letter-spacing: 1px; }
+  .eyebrow .of { color: rgba(255,255,255,.45); letter-spacing: 1px; font-weight: 600; }
+  .title { margin-top: 30px; display: flex; flex-wrap: wrap; justify-content: center; gap: 0 28px; max-width: 1400px; font-size: 104px; font-weight: 700; letter-spacing: -3px; line-height: 1.08; text-align: center; }
+  .mask { display: inline-block; overflow: hidden; padding: 0 4px 10px; margin-bottom: -10px; }
+  .mask span { display: inline-block; }
+  .title .hi { background: linear-gradient(90deg, #8fb0ff, #c3a6ff 55%, #ffad85); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .rule { margin-top: 26px; width: 220px; height: 5px; border-radius: 3px; background: linear-gradient(90deg, #2f63ff, #9a7bff, #ef6b3a); box-shadow: 0 0 24px rgba(111,149,255,.7); transform: scaleX(0); }
+  .line { margin-top: 26px; font-family: Georgia, Cambria, serif; font-style: italic; font-size: 38px; color: rgba(235,240,255,.88); opacity: 0; }
+  .progress { position: absolute; bottom: 64px; display: flex; gap: 10px; opacity: 0; }
+  .progress i { position: relative; width: 46px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.18); overflow: hidden; }
+  .progress i.done { background: rgba(159,184,255,.75); }
+  .progress i.now { width: 92px; }
+  .progress i b { position: absolute; inset: 0; background: linear-gradient(90deg, #6f95ff, #ff9a6b); transform-origin: left; transform: scaleX(0); }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="sweep" id="sweep"></div>
+  <div class="num" id="num"></div>
+  <div class="eyebrow" id="eyebrow"><span class="dot"></span>Main feature <b id="n"></b><span class="of" id="of"></span></div>
+  <div class="title" id="title"></div>
+  <div class="rule" id="rule"></div>
+  <div class="line" id="line"></div>
+  <div class="progress" id="progress"></div>
+</div>
+<script>
+  const $ = (s) => document.querySelector(s);
+  const ease = "cubic-bezier(.2,.8,.2,1)";
+  const out = "cubic-bezier(.55,0,.75,.3)";
+  const anim = (el, frames, delay, dur, easing = ease) => el.animate(frames, { delay, duration: dur, easing, fill: "both" });
+
+  /** Fill the card in, then start its animations (renderFrames pauses and steps them). */
+  window.setup = ({ index, total, title, line }) => {
+    const two = String(index).padStart(2, "0");
+    $("#num").textContent = two;
+    $("#n").textContent = two;
+    $("#of").textContent = `/ ${String(total).padStart(2, "0")}`;
+    $("#line").textContent = line;
+    const words = title.split(" ");
+    words.forEach((w, i) => {
+      const m = document.createElement("span");
+      m.className = "mask";
+      const s = document.createElement("span");
+      s.textContent = w;
+      if (i === words.length - 1 || (words.length > 3 && i === words.length - 2)) s.className = "hi";
+      m.append(s);
+      $("#title").append(m);
+    });
+    for (let i = 1; i <= total; i++) {
+      const seg = document.createElement("i");
+      if (i < index) seg.className = "done";
+      if (i === index) { seg.className = "now"; seg.append(document.createElement("b")); }
+      $("#progress").append(seg);
+    }
+
+    // in
+    anim($("#sweep"), [{ opacity: 0, translate: "-1100px 0" }, { opacity: 1, offset: 0.35 }, { opacity: 0, translate: "1100px 0" }], 0, 800, "cubic-bezier(.4,0,.2,1)");
+    anim($("#num"), [{ opacity: 0, scale: "1.35", filter: "blur(16px)" }, { opacity: 1, scale: "1", filter: "blur(0)" }], 60, 900);
+    $("#num").animate([{ translate: "0 0" }, { translate: "0 -18px" }], { delay: 0, duration: 1900, fill: "both", easing: "linear" });
+    anim($("#eyebrow"), [{ opacity: 0, translate: "0 22px", filter: "blur(8px)" }, { opacity: 1, translate: "0 0", filter: "blur(0)" }], 90, 520);
+    [...$("#title").querySelectorAll(".mask span")].forEach((s, i) =>
+      anim(s, [{ translate: "0 112%", rotate: "4deg" }, { translate: "0 0", rotate: "0deg" }], 170 + i * 75, 620, "cubic-bezier(.16,1,.3,1)"),
+    );
+    anim($("#rule"), [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], 430, 560, "cubic-bezier(.16,1,.3,1)");
+    anim($("#line"), [{ opacity: 0, translate: "0 18px", filter: "blur(6px)" }, { opacity: 1, translate: "0 0", filter: "blur(0)" }], 520, 520);
+    anim($("#progress"), [{ opacity: 0, translate: "0 12px" }, { opacity: 1, translate: "0 0" }], 260, 500);
+    const fill = $("#progress .now b");
+    if (fill) anim(fill, [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], 300, 1200, "cubic-bezier(.4,0,.2,1)");
+    // out: everything lifts away and softens as the next scene comes into focus underneath
+    anim($("#card"), [{ opacity: 1, translate: "0 0", filter: "blur(0)" }, { opacity: 0, translate: "0 -46px", filter: "blur(12px)" }], 1450, 400, out);
+  };
+</script>
+</body>
+</html>

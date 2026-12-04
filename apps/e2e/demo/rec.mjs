@@ -189,30 +189,65 @@ export async function type(page, text, cps = 22) {
   }
 }
 
-/** Frame capture of one page, with marks. Frames are JPEGs named by order; times are epoch seconds. */
+/**
+ * Frame capture of one page, with marks. Frames are JPEGs named by order; times are epoch seconds.
+ * Each frame is acknowledged before it is saved (and saved in the background), so Chrome can paint
+ * the next one at once: a slow save must never become a stutter in the video.
+ */
 export async function record(page, dir) {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const cdp = await page.context().newCDPSession(page);
   const frames = [];
+  const writes = [];
   let n = 0;
   cdp.on("Page.screencastFrame", (f) => {
-    const file = `${String(n++).padStart(6, "0")}.jpg`;
-    fs.writeFileSync(path.join(dir, file), Buffer.from(f.data, "base64"));
-    frames.push({ file, t: f.metadata.timestamp ?? now() });
     cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
+    const file = `${String(n++).padStart(6, "0")}.jpg`;
+    frames.push({ file, t: f.metadata.timestamp ?? now() });
+    writes.push(fs.promises.writeFile(path.join(dir, file), Buffer.from(f.data, "base64")));
   });
   const vp = page.viewportSize();
   const scale = (await page.evaluate(() => devicePixelRatio)) || 1;
-  await cdp.send("Page.startScreencast", { format: "jpeg", quality: 92, maxWidth: Math.round(vp.width * scale), maxHeight: Math.round(vp.height * scale), everyNthFrame: 1 });
+  await cdp.send("Page.startScreencast", { format: "jpeg", quality: 88, maxWidth: Math.round(vp.width * scale), maxHeight: Math.round(vp.height * scale), everyNthFrame: 1 });
   // Nudge a repaint so the first frame arrives at once.
   await page.evaluate(() => document.documentElement.style.setProperty("--demo-tick", String(Math.random())));
   return {
     async stop() {
       await cdp.send("Page.stopScreencast").catch(() => {});
+      await Promise.all(writes);
       fs.writeFileSync(path.join(dir, "frames.json"), JSON.stringify({ frames, end: now() }));
     },
   };
+}
+
+/**
+ * Frame-perfect capture of a page animated with the Web Animations API (the title cards): every
+ * animation is paused and stepped to each frame's time, then screenshotted. Nothing can stutter.
+ * With `alpha`, frames are transparent PNGs for the editor to lay over the video.
+ */
+export async function renderFrames(page, dir, seconds, { fps = 30, alpha = false } = {}) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  await page.evaluate(() => document.getAnimations().forEach((a) => a.pause()));
+  const T0 = 1_000_000; // a made-up clock: the editor only needs times relative to the marks
+  const frames = [];
+  const count = Math.round(seconds * fps);
+  for (let i = 0; i <= count; i++) {
+    await page.evaluate(
+      (ms) =>
+        new Promise((done) => {
+          for (const a of document.getAnimations()) a.currentTime = ms;
+          requestAnimationFrame(() => requestAnimationFrame(done));
+        }),
+      (i / fps) * 1000,
+    );
+    const file = `${String(i).padStart(6, "0")}.${alpha ? "png" : "jpg"}`;
+    await page.screenshot({ path: path.join(dir, file), type: alpha ? "png" : "jpeg", ...(alpha ? { omitBackground: true } : { quality: 92 }) });
+    frames.push({ file, t: T0 + i / fps });
+  }
+  fs.writeFileSync(path.join(dir, "frames.json"), JSON.stringify({ frames, end: T0 + seconds }));
+  return { start: T0, end: T0 + seconds };
 }
 
 /** A recording session: several cameras (pages), shared marks and speed changes. */

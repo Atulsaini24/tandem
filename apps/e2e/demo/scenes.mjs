@@ -4,7 +4,10 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { OUT, Session, board, click, drag, glide, launch, person, press, sleep, synced, type } from "./rec.mjs";
+import { OUT, Session, board, click, drag, glide, launch, person, press, renderFrames, sleep, synced, type } from "./rec.mjs";
+
+/** Length of a "main feature" card, in seconds: three beats of the music (build.py lines it up). */
+const CARD = 1.88;
 
 const tool = (page, name) => page.getByRole("button", { name, exact: true });
 const center = (r) => [r.x + r.width / 2, r.y + r.height / 2];
@@ -133,6 +136,9 @@ const sessions = {
     await spot(a, await rectOf(a, "Live demo"), "Rahul's note, live", 10);
     await sleep(1300);
     await unspot(a);
+    // Both keep looking around: each sees the other's cursor move.
+    await Promise.all([glide(a, 430, 560, 1300), glide(r, 720, 430, 1300)]);
+    await Promise.all([glide(a, 560, 380, 900), glide(r, 600, 600, 900)]);
     s.mark("offline");
     // Rahul's Wi-Fi drops (the app's own offline switch).
     await press(r, statusBtn(r), 600);
@@ -394,22 +400,30 @@ const sessions = {
     await browser.close();
   },
 
-  /** Intro and outro: animated title cards (demo/titles.html). */
+  /** Intro, outro (demo/titles.html) and the "main feature" cards (demo/card.html), rendered frame by frame. */
   async titles() {
     const browser = await launch();
     const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1.2 });
-    const html = fs.readFileSync(path.join(import.meta.dirname, "titles.html"), "utf8");
+    const save = (name, { start, end }) => {
+      fs.writeFileSync(path.join(OUT, "rec", name, "session.json"), JSON.stringify({ marks: { start, end }, speeds: [], cams: ["main"] }, null, 1));
+    };
+    const titles = fs.readFileSync(path.join(import.meta.dirname, "titles.html"), "utf8");
     for (const which of ["intro", "outro"]) {
       const page = await ctx.newPage(); // a fresh page each: setContent keeps the old window's script
-      await page.setContent(html.replace("__WHICH__", which), { waitUntil: "load" });
+      await page.setContent(titles.replace("__WHICH__", which), { waitUntil: "load" });
       await page.evaluate(() => document.fonts.ready);
-      const s = new Session(which);
-      await s.cam("main", page);
       await page.evaluate(() => globalThis.play());
-      s.mark("start");
-      await sleep(which === "intro" ? 7600 : 8200);
-      s.mark("end");
-      await s.stop();
+      save(which, await renderFrames(page, path.join(OUT, "rec", which, "main"), which === "intro" ? 7.6 : 8.2));
+      await page.close();
+    }
+    const card = fs.readFileSync(path.join(import.meta.dirname, "card.html"), "utf8");
+    const { cards } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "script.json"), "utf8"));
+    for (const [i, c] of cards.entries()) {
+      const page = await ctx.newPage();
+      await page.setContent(card, { waitUntil: "load" });
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate((d) => globalThis.setup(d), { index: i + 1, total: cards.length, title: c.title, line: c.line });
+      save(`card-${c.id}`, await renderFrames(page, path.join(OUT, "rec", `card-${c.id}`, "main"), CARD, { alpha: true }));
       await page.close();
     }
     await browser.close();
