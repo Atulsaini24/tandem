@@ -1,0 +1,73 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<!--
+  Kinetic type: words slam in on cue (the narrator's word times, or the beat). Transparent: the
+  editor lays it over the video. Rendered frame by frame (rec.mjs renderFrames), so every animation
+  uses the Web Animations API. Styles: "center" (a punchline over a dimmed scene), "lower" (big
+  type in the lower third while the action keeps going) and "label" (a montage shot's title).
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1600px; height: 900px; overflow: hidden; background: transparent; }
+  body { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; color: #fff; }
+  .wrap { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  .center { align-items: center; justify-content: center; gap: 6px; }
+  .lower { align-items: flex-start; justify-content: flex-end; padding: 0 0 150px 90px; }
+  .label { align-items: flex-start; justify-content: flex-end; padding: 0 0 70px 80px; }
+  .line { display: flex; gap: 0 24px; white-space: nowrap; }
+  .center .line { font-size: 122px; font-weight: 800; letter-spacing: -4px; line-height: 1.08; text-shadow: 0 10px 50px rgba(0,0,0,.45); }
+  .lower .line { font-size: 84px; font-weight: 800; letter-spacing: -2.5px; line-height: 1.05; text-shadow: 0 6px 30px rgba(0,0,0,.55), 0 0 2px rgba(0,0,0,.4); }
+  .label .line { font-size: 96px; font-weight: 800; letter-spacing: -3px; text-shadow: 0 8px 40px rgba(0,0,0,.6); }
+  .w { display: inline-block; opacity: 0; }
+  .hi { background: linear-gradient(90deg, #8fb0ff, #c3a6ff 55%, #ffad85); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; filter: drop-shadow(0 8px 30px rgba(0,0,0,.45)); }
+  .bar { width: 120px; height: 7px; border-radius: 4px; margin-bottom: 22px; background: linear-gradient(90deg, #2f63ff, #9a7bff, #ef6b3a); box-shadow: 0 0 24px rgba(111,149,255,.8); transform-origin: left; transform: scaleX(0); }
+  .center .bar { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap"></div>
+<script>
+  const ease = "cubic-bezier(.2,.8,.2,1)";
+  const slam = "cubic-bezier(.2,1.5,.35,1)";
+
+  /** lines: [{ text, t }] (t: seconds from the start), style, total: seconds. */
+  window.setup = ({ lines, style, total }) => {
+    const wrap = document.getElementById("wrap");
+    wrap.className = `wrap ${style}`;
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    wrap.append(bar);
+    const first = lines[0].t * 1000;
+    bar.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { delay: Math.max(0, first - 120), duration: 420, easing: ease, fill: "both" });
+    lines.forEach((ln, li) => {
+      const row = document.createElement("div");
+      row.className = "line";
+      const words = ln.text.split(" ");
+      words.forEach((w, i) => {
+        const s = document.createElement("span");
+        s.className = "w" + (li === lines.length - 1 && i === words.length - 1 ? " hi" : "");
+        s.textContent = w;
+        row.append(s);
+        const at = ln.t * 1000 + i * 95;
+        s.animate(
+          [
+            { opacity: 0, transform: "translateY(26px) scale(1.55)", filter: "blur(14px)" },
+            { opacity: 1, offset: 0.45 },
+            { opacity: 1, transform: "none", filter: "blur(0)" },
+          ],
+          { delay: at, duration: style === "label" ? 220 : 340, easing: slam, fill: "both" },
+        );
+      });
+      wrap.append(row);
+      // a small kick on impact
+      row.animate([{ translate: "0 0" }, { translate: "3px -2px" }, { translate: "-2px 2px" }, { translate: "0 0" }], { delay: ln.t * 1000 + 120, duration: 160, fill: "both" });
+    });
+    if (style !== "label") {
+      wrap.animate([{ opacity: 1, filter: "blur(0)", translate: "0 0" }, { opacity: 0, filter: "blur(10px)", translate: "0 -30px" }], { delay: (total - 0.38) * 1000, duration: 360, easing: "cubic-bezier(.55,0,.75,.3)", fill: "both" });
+    }
+  };
+</script>
+</body>
+</html>

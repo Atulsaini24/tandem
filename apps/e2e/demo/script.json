@@ -3,53 +3,113 @@
   "rate": "-4%",
   "scenes": [
     {
+      "id": "hook",
+      "text": "What if your whiteboard could build itself... and never lose a thing?",
+      "hi": [
+        "क्या हो अगर आपका व्हाइटबोर्ड खुद बन जाए... और कभी कुछ न खोए?"
+      ]
+    },
+    {
       "id": "intro",
-      "text": "Meet Tandem. A whiteboard for thinking together... even when the internet doesn't cooperate."
+      "text": "Meet Tandem. A whiteboard for thinking together... even when the internet doesn't cooperate.",
+      "hi": [
+        "मिलिए Tandem से।",
+        "साथ मिलकर सोचने का व्हाइटबोर्ड... तब भी, जब इंटरनेट साथ न दे।"
+      ]
     },
     {
       "id": "build",
-      "text": "Start with a blank board. Drop a sticky note, type your idea, and connect it to the next one. It's quick, it's simple, and it just feels right."
+      "text": "Start with a blank board. Drop a sticky note, type your idea, and connect it to the next one. It's quick, it's simple, and it just feels right.",
+      "hi": [
+        "एक खाली बोर्ड से शुरू करें।",
+        "एक स्टिकी नोट रखें, अपना आइडिया लिखें, और उसे अगले से जोड़ दें।",
+        "यह तेज़ है, आसान है, और बिल्कुल सही लगता है।"
+      ]
     },
     {
       "id": "collab",
-      "text": "Share the link, and your team is in. You see everyone's cursors, and every edit shows up live, on every screen."
+      "text": "Share the link, and your team is in. You see everyone's cursors, and every edit shows up live, on every screen.",
+      "hi": [
+        "लिंक शेयर करें, और आपकी टीम जुड़ गई।",
+        "आपको सबके कर्सर दिखते हैं, और हर बदलाव हर स्क्रीन पर लाइव दिखता है।"
+      ]
     },
     {
       "id": "offline",
-      "text": "Now, here's the magic. Your Wi-Fi drops? Keep working. Your teammate keeps working too. And the moment you're back online, Tandem merges everything. Nothing lost. No conflicts."
+      "text": "Now, here's the magic. Your Wi-Fi drops? Keep working. Your teammate keeps working too. And the moment you're back online, Tandem merges everything. Nothing lost. No conflicts.",
+      "hi": [
+        "अब असली जादू देखिए।",
+        "Wi-Fi चला गया?",
+        "काम जारी रखें।",
+        "आपका साथी भी काम करता रहता है।",
+        "और जैसे ही आप वापस ऑनलाइन आते हैं, Tandem सब कुछ मिला देता है।",
+        "कुछ नहीं खोता।",
+        "कोई टकराव नहीं।"
+      ]
     },
     {
       "id": "ai",
-      "text": "Stuck on a blank page? Just describe what you need. The AI builds a full plan, with sections, tasks, owners and dates, right on your board."
+      "text": "Stuck on a blank page? Just describe what you need. The AI builds a full plan, with sections, tasks, owners and dates, right on your board.",
+      "hi": [
+        "खाली पेज पर अटके हैं?",
+        "बस बताइए कि आपको क्या चाहिए।",
+        "AI आपके बोर्ड पर ही पूरा प्लान बना देता है: सेक्शन, टास्क, ज़िम्मेदार लोग और तारीखें।"
+      ]
     },
     {
       "id": "voice",
-      "text": "Or don't even type. Just say it, and Tandem turns your words into notes on the board."
+      "text": "Or don't even type. Just say it, and Tandem turns your words into notes on the board.",
+      "hi": [
+        "या टाइप भी मत कीजिए।",
+        "बस बोलिए, और Tandem आपके शब्दों को बोर्ड पर नोट्स में बदल देता है।"
+      ]
     },
     {
       "id": "studio",
-      "text": "Need something more polished? Build live dashboards, slide decks, and interactive 3D scenes, all on the same canvas."
+      "text": "Need something more polished? Build live dashboards, slide decks, and interactive 3D scenes, all on the same canvas.",
+      "hi": [
+        "कुछ और बेहतर चाहिए?",
+        "लाइव डैशबोर्ड, स्लाइड डेक और इंटरैक्टिव 3D सीन बनाइए, सब एक ही कैनवास पर।"
+      ]
     },
     {
       "id": "call",
-      "text": "And when it's easier to talk it through, start a video call, right inside the board."
+      "text": "And when it's easier to talk it through, start a video call, right inside the board.",
+      "hi": [
+        "और जब बात करके समझाना आसान हो, तो बोर्ड के अंदर ही वीडियो कॉल शुरू करें।"
+      ]
     },
     {
       "id": "history",
-      "text": "Made a mistake? Slide back through every change, and bring back any version."
+      "text": "Made a mistake? Slide back through every change, and bring back any version.",
+      "hi": [
+        "गलती हो गई?",
+        "हर बदलाव में पीछे जाइए, और कोई भी वर्ज़न वापस लाइए।"
+      ]
     },
     {
       "id": "phone",
-      "text": "It works on your phone too, and installs just like an app."
+      "text": "It works on your phone too, and installs just like an app.",
+      "hi": [
+        "यह आपके फ़ोन पर भी चलता है, और ऐप की तरह इंस्टॉल होता है।"
+      ]
     },
     {
       "id": "outro",
-      "text": "Tandem. Think together, even offline. Try it free today."
+      "text": "Tandem. Think together, even offline. Try it free today.",
+      "hi": [
+        "Tandem.",
+        "साथ सोचिए, ऑफ़लाइन भी।",
+        "आज ही मुफ़्त आज़माइए।"
+      ]
     }
   ],
   "command": {
     "voice": "en-IN-NeerjaNeural",
-    "text": "Add three notes with sponsor ideas for our tech fest."
+    "text": "Add three notes with sponsor ideas for our tech fest.",
+    "hi": [
+      "हमारे टेक फेस्ट के लिए स्पॉन्सर आइडिया वाले तीन नोट्स जोड़ो।"
+    ]
   },
   "cards": [
     {
@@ -97,6 +157,81 @@
       "title": "On your phone",
       "line": "Installs like an app. No store needed."
     }
+  ],
+  "kinetic": [
+    {
+      "scene": "hook",
+      "style": "center",
+      "lines": [
+        {
+          "text": "Builds itself.",
+          "at": "build"
+        },
+        {
+          "text": "Never loses a thing.",
+          "at": "never"
+        }
+      ]
+    },
+    {
+      "scene": "offline",
+      "style": "center",
+      "lines": [
+        {
+          "text": "Nothing lost.",
+          "at": "nothing"
+        },
+        {
+          "text": "No conflicts.",
+          "at": "no"
+        }
+      ]
+    },
+    {
+      "scene": "ai",
+      "style": "lower",
+      "lines": [
+        {
+          "text": "A full plan.",
+          "at": "full"
+        }
+      ]
+    },
+    {
+      "scene": "voice",
+      "style": "lower",
+      "lines": [
+        {
+          "text": "Just say it.",
+          "at": "say"
+        }
+      ]
+    },
+    {
+      "scene": "history",
+      "style": "center",
+      "lines": [
+        {
+          "text": "Bring back",
+          "at": "bring"
+        },
+        {
+          "text": "any version.",
+          "at": "any"
+        }
+      ]
+    }
+  ],
+  "montage": [
+    "Build",
+    "Live together",
+    "Works offline",
+    "AI plans",
+    "Voice",
+    "Dashboards & 3D",
+    "Video calls",
+    "Time travel",
+    "On your phone"
   ],
   "music": {
     "file": "music/track.mp3",

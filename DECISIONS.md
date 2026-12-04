@@ -880,3 +880,10 @@ The first cut looked choppy. Chrome's screencast sends a frame only when it can,
 - **Titles:** the title and feature cards use only Web Animations. They are paused and stepped frame by frame, then screenshotted, so they are perfectly smooth.
 
 Each feature opens with a "Main feature 03 / 09" card, timed to the beat of the music. Under the card, the outgoing scene pushes in and sinks into a blurred brand veil, then the next one comes into focus. The music is a licensed Mixkit track. It is downloaded for the build, not kept in the repo.
+
+The third cut moved the "camera work" into the editor, so it can be redone without re-recording. Each recording logs its input and where things are at the key moments. From that log the editor:
+- frames each scene as a floating browser window, and moves a camera that follows the clicks and typing;
+- draws the cursor itself, so it moves smoothly even when Chrome's frames don't;
+- adds the effects on top, and times the sound effects to the clicks and keys.
+
+The capture stays at 1.2× pixel density: more density costs frames (1.6× gave 25 fps), and the window frame leaves room to zoom about 14% with no loss. For the landing page, the build also writes the chapters, Hindi subtitles, a 720p copy and a WebM for phones, and a silent loop that plays until someone presses play.

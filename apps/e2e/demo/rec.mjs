@@ -1,8 +1,9 @@
 /**
  * Recording kit for the demo video: a crisp frame-by-frame capture (Chrome's screencast,
- * not Playwright's low-bitrate video), a visible cursor with click ripples, smooth
- * human-paced mouse moves and typing, in-page zooms and spotlights, and time marks the
- * editor uses to cut, speed up and line up the voice.
+ * not Playwright's low-bitrate video), smooth human-paced mouse moves and typing, in-page
+ * zooms and spotlights, and logs the editor works from: time marks (to cut, speed up and
+ * line up the voice), every mouse move, click and key (its cursor, camera and sounds) and
+ * where things are on screen (its effects).
  */
 import { chromium, devices } from "@playwright/test";
 import fs from "node:fs";
@@ -32,9 +33,6 @@ const OVERLAY = () => {
     const style = document.createElement("style");
     style.textContent = `
       body { transition: transform 1100ms cubic-bezier(.65,0,.35,1); transform-origin: 0 0; }
-      #demo-cursor { position:absolute; left:0; top:0; width:26px; height:26px; transform:translate(-3px,-2px); transition: opacity .3s; filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
-      .demo-ripple { position:absolute; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%; border:3px solid rgba(47,99,255,.9); animation: demo-rip .55s ease-out forwards; }
-      @keyframes demo-rip { from { transform:scale(.4); opacity:1 } to { transform:scale(3.2); opacity:0 } }
       #demo-spot { position:absolute; border-radius:16px; box-shadow: 0 0 0 9999px rgba(10,12,20,.42), 0 0 0 3px rgba(255,255,255,.95), 0 0 34px 8px rgba(47,99,255,.75); opacity:0; transition: all .55s cubic-bezier(.3,.7,.2,1); }
       #demo-spot.on { opacity:1; }
       #demo-tag { position:absolute; padding:9px 16px; border-radius:999px; background:linear-gradient(135deg,#2f63ff,#7b55e7); color:#fff; font:600 17px/1.2 "Segoe UI",system-ui,sans-serif; white-space:nowrap; box-shadow:0 8px 24px rgba(47,99,255,.45); opacity:0; transform:translateY(8px); transition: all .45s cubic-bezier(.3,.7,.2,1); }
@@ -44,28 +42,12 @@ const OVERLAY = () => {
       #demo-listen .mic { width:44px; height:44px; flex:none; border-radius:50%; background:#ef4444; display:grid; place-items:center; animation: demo-pulse 1.2s infinite; }
       @keyframes demo-pulse { 0%{box-shadow:0 0 0 0 rgba(239,68,68,.6)} 100%{box-shadow:0 0 0 18px rgba(239,68,68,0)} }
       #demo-listen .bars { display:flex; gap:3px; align-items:center; height:28px; }
-      #demo-listen .bars i { width:4px; border-radius:2px; background:#8ab4ff; animation: demo-bar .9s ease-in-out infinite; }
-      @keyframes demo-bar { 0%,100%{height:6px} 50%{height:26px} }
+      #demo-listen .bars i { width:4px; height:5px; border-radius:2px; background:linear-gradient(#a9c4ff,#6f95ff); }
     `;
-    layer.innerHTML = `<svg id="demo-cursor" viewBox="0 0 26 26"><path d="M3 2 L3 21 L8.2 16.4 L11.6 24 L15 22.5 L11.7 15 L19 15 Z" fill="#111" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><div id="demo-spot"></div><div id="demo-tag"></div>
-      <div id="demo-listen"><div class="mic"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/></svg></div><div class="bars">${Array.from({ length: 7 }, (_, i) => `<i style="animation-delay:${i * 0.11}s"></i>`).join("")}</div><div class="said" style="opacity:.95">Listening…</div></div>`;
+    // The cursor and its click ripples are drawn by the editor (from the input log), not here.
+    layer.innerHTML = `<div id="demo-spot"></div><div id="demo-tag"></div>
+      <div id="demo-listen"><div class="mic"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12z"/></svg></div><div class="bars">${Array.from({ length: 9 }, () => "<i></i>").join("")}</div><div class="said" style="opacity:.95">Listening…</div></div>`;
     document.documentElement.append(style, layer);
-    const cursor = layer.querySelector("#demo-cursor");
-    if (navigator.maxTouchPoints > 0) {
-      // A fingertip, not an arrow, on a phone.
-      cursor.outerHTML = '<div id="demo-cursor" style="width:34px;height:34px;margin:-17px 0 0 -17px;transform:none;border-radius:50%;background:rgba(40,40,50,.28);border:2px solid rgba(255,255,255,.85)"></div>';
-    }
-    const move = (e) => { const c = layer.querySelector("#demo-cursor"); c.style.left = `${e.clientX}px`; c.style.top = `${e.clientY}px`; };
-    window.addEventListener("pointermove", move, true);
-    window.addEventListener("mousemove", move, true);
-    window.addEventListener("pointerdown", (e) => {
-      const r = document.createElement("div");
-      r.className = "demo-ripple";
-      r.style.left = `${e.clientX}px`;
-      r.style.top = `${e.clientY}px`;
-      layer.append(r);
-      setTimeout(() => r.remove(), 700);
-    }, true);
   };
   // Hide developer readouts (the FPS badge and its panel): not something a viewer needs.
   setInterval(() => {
@@ -97,11 +79,28 @@ const OVERLAY = () => {
       }
     },
     unspot() { document.getElementById("demo-spot").classList.remove("on"); document.getElementById("demo-tag").classList.remove("on"); },
-    cursor(show) { document.getElementById("demo-cursor").style.opacity = show ? "1" : "0"; },
     listen(on, text) {
       const l = document.getElementById("demo-listen");
       l.classList.toggle("on", on);
       if (text !== undefined) l.querySelector(".said").textContent = text;
+      if (!on) this.wave(null);
+    },
+    /** Drive the listening bars from the spoken command's loudness (`env`, `rate` values a second). */
+    wave(env, rate = 30) {
+      cancelAnimationFrame(this.waving);
+      const bars = [...document.querySelectorAll("#demo-listen .bars i")];
+      if (!env) return bars.forEach((b) => (b.style.height = "5px"));
+      const start = performance.now();
+      const tick = () => {
+        const t = (performance.now() - start) / 1000;
+        bars.forEach((b, i) => {
+          const v = env[Math.min(env.length - 1, Math.floor((t - i * 0.025) * rate))] ?? 0;
+          const shape = 0.55 + 0.45 * Math.sin(i * 1.7 + t * 9);
+          b.style.height = `${5 + Math.min(1, v * 1.25) * 26 * shape}px`;
+        });
+        this.waving = requestAnimationFrame(tick);
+      };
+      tick();
     },
     /** Screen rect of the first shape whose label contains `text` (or all shapes). */
     shapeRect(text) {
@@ -136,10 +135,32 @@ export async function person(browser, { name = "Aditi", color = 0x2f63ff, phone 
   await ctx.addInitScript(OVERLAY);
   const page = await ctx.newPage();
   pos.set(page, phone ? [200, 500] : [viewport.width * 0.55, viewport.height * 0.6]);
+  logInput(page);
   return page;
 }
 
 const pos = new WeakMap();
+
+/** Every mouse move, button and key of a page, timed on the same clock as the frames and marks (CSS px). */
+export const inputs = new WeakMap();
+function logInput(page) {
+  const log = [];
+  inputs.set(page, log);
+  const m = page.mouse, k = page.keyboard;
+  let at = [0, 0];
+  const wrap = (obj, name, entry) => {
+    const real = obj[name].bind(obj);
+    obj[name] = async (...args) => {
+      log.push({ t: now(), ...entry(...args) });
+      return real(...args);
+    };
+  };
+  wrap(m, "move", (x, y) => ((at = [x, y]), { k: "move", x, y }));
+  wrap(m, "down", () => ({ k: "down", x: at[0], y: at[1] }));
+  wrap(m, "up", () => ({ k: "up", x: at[0], y: at[1] }));
+  wrap(k, "type", (text) => ({ k: "key", key: text }));
+  wrap(k, "press", (key) => ({ k: "key", key }));
+}
 
 /** Move the mouse like a person: eased, and on the real clock (capture load can't stretch it). */
 export async function glide(page, x, y, ms = 650) {
@@ -256,11 +277,18 @@ export class Session {
     this.name = name;
     this.dir = path.join(OUT, "rec", name);
     this.cams = {};
+    this.pages = {};
     this.marks = {};
     this.speeds = [];
+    this.effects = [];
   }
   async cam(id, page) {
+    this.pages[id] = { page, from: (inputs.get(page) ?? []).length, view: page.viewportSize(), dpr: await page.evaluate(() => devicePixelRatio) };
     this.cams[id] = await record(page, path.join(this.dir, id));
+  }
+  /** Something the editor should know about: where it is on screen (CSS px) and when. */
+  fx(name, cam, data = {}) {
+    this.effects.push({ t: now(), name, cam, ...data });
   }
   mark(label) {
     this.marks[label] = now();
@@ -280,7 +308,12 @@ export class Session {
   }
   async stop() {
     for (const c of Object.values(this.cams)) await c.stop();
-    fs.writeFileSync(path.join(this.dir, "session.json"), JSON.stringify({ marks: this.marks, speeds: this.speeds, cams: Object.keys(this.cams) }, null, 1));
+    const input = {}, view = {};
+    for (const [id, { page, from, view: v, dpr }] of Object.entries(this.pages)) {
+      input[id] = (inputs.get(page) ?? []).slice(from);
+      view[id] = { ...v, dpr };
+    }
+    fs.writeFileSync(path.join(this.dir, "session.json"), JSON.stringify({ marks: this.marks, speeds: this.speeds, cams: Object.keys(this.cams), effects: this.effects, view, input }));
   }
 }
 

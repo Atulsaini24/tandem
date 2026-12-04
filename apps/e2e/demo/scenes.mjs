@@ -14,6 +14,7 @@ const center = (r) => [r.x + r.width / 2, r.y + r.height / 2];
 const rectOf = (page, label) => page.evaluate((l) => globalThis.__demo.shapeRect(l), label);
 const spot = (page, rect, label, pad) => page.evaluate(([r, l, p]) => globalThis.__demo.spot(r, l, p), [rect, label, pad]);
 const spotEl = async (page, locator, label, pad) => spot(page, await locator.boundingBox(), label, pad);
+const box = (locator) => locator.boundingBox();
 const unspot = (page) => page.evaluate(() => globalThis.__demo.unspot());
 const labels = (page) => page.evaluate(() => globalThis.__editor.scene.ordered().map((s) => (s.label ?? "").trim()).filter(Boolean));
 const ids = (page) => page.evaluate(() => globalThis.__editor.scene.ordered().map((s) => s.id));
@@ -96,6 +97,7 @@ const sessions = {
     await connect(page, "Hackathon", "Sponsors");
     await page.keyboard.press("Escape");
     await glide(page, 1000, 720, 450);
+    s.fx("exit", "main", { rect: await rectOf(page, "Sponsors"), color: "#ffd166" });
     await sleep(700);
     s.mark("end");
     await s.stop();
@@ -133,7 +135,9 @@ const sessions = {
     await unspot(a);
     await note(r, 250, 640, "Live demo at 5 pm");
     await waitFor(async () => (await labels(a)).some((l) => l.includes("Live demo")));
-    await spot(a, await rectOf(a, "Live demo"), "Rahul's note, live", 10);
+    const live = await rectOf(a, "Live demo");
+    s.fx("focus", "aditi", { rect: live, hold: 1.6 });
+    await spot(a, live, "Rahul's note, live", 10);
     await sleep(1300);
     await unspot(a);
     // Both keep looking around: each sees the other's cursor move.
@@ -141,7 +145,10 @@ const sessions = {
     await Promise.all([glide(a, 560, 380, 900), glide(r, 600, 600, 900)]);
     s.mark("offline");
     // Rahul's Wi-Fi drops (the app's own offline switch).
+    const status = await box(statusBtn(r));
     await press(r, statusBtn(r), 600);
+    s.fx("offline", "rahul", { rect: status });
+    s.fx("focus", "rahul", { rect: status, hold: 2.2, z: 1.25 });
     await sleep(500);
     await spotEl(r, statusBtn(r), "Rahul is offline", 6);
     await sleep(1500);
@@ -151,12 +158,15 @@ const sessions = {
     await sleep(1500);
     await unspot(r);
     await press(r, statusBtn(r), 500);
+    s.fx("online", "rahul", { rect: await box(statusBtn(r)) });
     s.mark("reconnect");
     const both = (l) => l.some((x) => x.includes("auditorium")) && l.some((x) => x.includes("T-shirts"));
     await waitFor(async () => both(await labels(a)) && both(await labels(r)), 60_000);
     s.mark("merged");
     s.squeeze("reconnect", "merged", 0.5);
     const parts = ["auditorium", "T-shirts"];
+    s.fx("merged", "aditi", { rect: await rectWhere(a, { parts }) });
+    s.fx("merged", "rahul", { rect: await rectWhere(r, { parts }) });
     await Promise.all([spot(a, await rectWhere(a, { parts }), "Merged. Nothing lost.", 12), spot(r, await rectWhere(r, { parts }), "Merged. Nothing lost.", 12)]);
     await sleep(2600);
     s.mark("end");
@@ -178,13 +188,17 @@ const sessions = {
     await sleep(300);
     await press(page, page.getByRole("button", { name: "AI", exact: true }).last(), 650);
     await sleep(500);
-    const box = page.getByPlaceholder("e.g. Launch a SaaS product in 90 days");
-    await spotEl(page, box, "Describe what you need", 6);
-    await press(page, box, 500);
+    const prompt = page.getByPlaceholder("e.g. Launch a SaaS product in 90 days");
+    await spotEl(page, prompt, "Describe what you need", 6);
+    await press(page, prompt, 500);
     await type(page, "Plan a college tech fest in 30 days", 24);
     await unspot(page);
     await sleep(300);
-    await press(page, page.getByRole("button", { name: "Create plan" }), 500);
+    const create = page.getByRole("button", { name: "Create plan" });
+    s.fx("prompt", "main", { rect: await box(prompt) });
+    const createRect = await box(create); // before the click: the button is replaced while the AI works
+    await press(page, create, 500);
+    s.fx("create", "main", { rect: createRect });
     s.mark("thinking");
     await waitFor(async () => (await aiStatus(page)) !== "thinking", 60_000);
     s.mark("writing");
@@ -196,10 +210,12 @@ const sessions = {
     await glide(page, 760, 600, 500);
     await fit(page);
     await sleep(1400);
+    s.fx("plan", "main", { rect: await rectOf(page, undefined), seconds: s.marks.done - s.marks.thinking });
     await spot(page, await rectOf(page, undefined), "Built by AI in seconds", 14);
     await sleep(1800);
     await unspot(page);
     const plan = await rectOf(page, undefined);
+    s.fx("pagezoom", "main", { on: true });
     await page.evaluate((r) => globalThis.__demo.zoom({ x: r.x, y: r.y, width: r.width * 0.4, height: r.height * 0.45 }, 2), plan);
     await sleep(2000);
     s.mark("end");
@@ -224,14 +240,16 @@ const sessions = {
     s.mark("start");
     const mic = page.getByTitle(/^Voice: say a command/).first();
     await sleep(600);
-    const box = await mic.boundingBox();
-    await glide(page, box.x + box.width / 2, box.y + box.height / 2, 900);
+    const micBox = await mic.boundingBox();
+    s.fx("mic", "main", { rect: micBox });
+    await glide(page, micBox.x + micBox.width / 2, micBox.y + micBox.height / 2, 900);
     await spotEl(page, mic, "Voice commands", 6);
     await s.until("start", 4.8);
     await unspot(page);
     await page.evaluate(() => globalThis.__demo.listen(true, "Listening…"));
     await s.until("start", 5.6);
     s.mark("command");
+    await page.evaluate((env) => globalThis.__demo.wave(env, 30), words.env);
     for (const w of words.words) {
       await s.until("command", w.start);
       const said = words.words.filter((x) => x.start <= w.start).map((x) => x.text).join(" ");
@@ -246,6 +264,7 @@ const sessions = {
     await page.evaluate(() => globalThis.__demo.listen(false));
     await sleep(500);
     const fresh = await rectWhere(page, { old: before });
+    if (fresh) s.fx("voiced", "main", { rect: fresh });
     if (fresh) await spot(page, fresh, "Added by voice", 12);
     await sleep(2400);
     s.mark("end");
@@ -266,9 +285,11 @@ const sessions = {
     await s.cam("main", page);
     s.mark("start");
     await glide(page, 900, 450, 700);
+    s.fx("pagezoom", "main", { on: true });
     await page.evaluate(() => globalThis.__demo.zoom({ x: 820, y: 150, width: 560, height: 360 }, 1.75));
     await sleep(2000);
     await page.evaluate(() => globalThis.__demo.unzoom());
+    s.fx("pagezoom", "main", { on: false });
     await sleep(700);
     s.mark("cut1");
     await page.goto(board("deck") + "?template=pitch");
@@ -328,6 +349,7 @@ const sessions = {
     const playing = (p) => p.evaluate(() => [...document.querySelectorAll("video")].filter((v) => !v.muted && v.srcObject && v.readyState >= 2 && v.videoWidth > 0).length);
     await waitFor(async () => (await playing(a)) >= 1 && (await playing(r)) >= 1, 60_000);
     s.mark("connected");
+    s.fx("connected", "aditi", {});
     s.squeeze("connecting", "connected", 0.6);
     await sleep(800);
     await Promise.all([glide(a, 480, 400, 900), glide(r, 400, 300, 900)]);
@@ -356,6 +378,7 @@ const sessions = {
     await press(page, page.getByRole("button", { name: "Time travel: browse and restore versions" }), 700);
     await sleep(700);
     const slider = await page.locator("input[type=range]").boundingBox();
+    s.fx("slider", "main", { rect: slider });
     const y = slider.y + slider.height / 2;
     await glide(page, slider.x + slider.width - 6, y, 500);
     await page.mouse.down();
@@ -364,8 +387,12 @@ const sessions = {
     await glide(page, slider.x + slider.width * 0.55, y, 900);
     await page.mouse.up();
     await sleep(600);
-    await press(page, page.getByRole("button", { name: "Restore this version" }), 600);
-    await sleep(1400);
+    const restore = page.getByRole("button", { name: "Restore this version" });
+    s.fx("restore", "main", { rect: await box(restore) });
+    await press(page, restore, 600);
+    await sleep(500);
+    s.fx("restored", "main", { rect: await rectOf(page, undefined) });
+    await sleep(900);
     s.mark("end");
     await s.stop();
     await browser.close();
@@ -424,6 +451,34 @@ const sessions = {
       await page.evaluate(() => document.fonts.ready);
       await page.evaluate((d) => globalThis.setup(d), { index: i + 1, total: cards.length, title: c.title, line: c.line });
       save(`card-${c.id}`, await renderFrames(page, path.join(OUT, "rec", `card-${c.id}`, "main"), CARD, { alpha: true }));
+      await page.close();
+    }
+    // Kinetic type, timed to the narrator's words, and the recap montage's labels.
+    const kinetic = fs.readFileSync(path.join(import.meta.dirname, "kinetic.html"), "utf8");
+    const script = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "script.json"), "utf8"));
+    const bare = (w) => w.toLowerCase().replace(/[^a-z0-9']/g, "");
+    const jobs = script.kinetic.map((k) => {
+      const { words } = JSON.parse(fs.readFileSync(path.join(OUT, "voice", `${k.scene}.json`), "utf8"));
+      let from = 0;
+      const hits = k.lines.map((ln) => {
+        const i = words.findIndex((w, j) => j >= from && bare(w.text) === ln.at);
+        if (i < 0) throw new Error(`"${ln.at}" is not in the ${k.scene} narration`);
+        from = i + 1;
+        return words[i].start;
+      });
+      const PRE = 0.12;
+      const lines = k.lines.map((ln, i) => ({ text: ln.text, t: hits[i] - hits[0] + PRE }));
+      const total = lines.at(-1).t + lines.at(-1).text.split(" ").length * 0.095 + 1.25;
+      return { name: `kin-${k.scene}`, setup: { lines, style: k.style, total }, total, offset: hits[0] - PRE };
+    });
+    script.montage.forEach((label, i) => jobs.push({ name: `label-${i + 1}`, setup: { lines: [{ text: label, t: 0.02 }], style: "label", total: 0.5 }, total: 0.5, offset: 0 }));
+    for (const job of jobs) {
+      const page = await ctx.newPage();
+      await page.setContent(kinetic, { waitUntil: "load" });
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate((d) => globalThis.setup(d), job.setup);
+      const span = await renderFrames(page, path.join(OUT, "rec", job.name, "main"), job.total, { alpha: true });
+      fs.writeFileSync(path.join(OUT, "rec", job.name, "session.json"), JSON.stringify({ marks: span, speeds: [], cams: ["main"], offset: job.offset, style: job.setup.style }, null, 1));
       await page.close();
     }
     await browser.close();
