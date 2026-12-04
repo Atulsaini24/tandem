@@ -133,8 +133,10 @@ BG_LOW = brand_bg(1200, 676)  # the stage backdrop, a little bigger than the scr
 # ---------- timing ----------
 
 def pieces_for(t0, t1, speeds, fit=1.0):
-    """Map raw [t0,t1] → output time: played pieces (at a speed) and dissolves across cuts and long waits."""
-    cuts = sorted([(a, b, f) for a, b, f in speeds if b > t0 and a < t1])
+    """Map raw [t0,t1] → output time: played pieces (at a speed), dissolves across cuts, and jump
+    cuts through long waits whose middle doesn't change (a spinner, "Thinking…"): a cross-fade
+    there would only double-expose the before and after."""
+    cuts = sorted([(sp[0], sp[1], sp[2], len(sp) > 3 and sp[3]) for sp in speeds if sp[1] > t0 and sp[0] < t1])
     out, cur, o = [], t0, 0.0
 
     def play(a, b, rate):
@@ -143,11 +145,17 @@ def pieces_for(t0, t1, speeds, fit=1.0):
         out.append((a, b, o, o + d, "play"))
         o += d
 
-    for a, b, f in cuts:
+    for a, b, f, jump in cuts:
         a, b = max(a, t0), min(b, t1)
         if a > cur:
             play(cur, a, fit)
-        if f == 0 or f >= 3:  # racing through a wait looks jumpy: dissolve across it
+        if jump and f == 0:  # dropped outright
+            pass
+        elif jump and f >= 3:  # a bit of the wait, then straight to its end
+            h = min((b - a) / 2.5, max(DISSOLVE, (b - a) / f / fit) / 2 * fit)
+            play(a, a + h, fit)
+            play(b - h, b, fit)
+        elif f == 0 or f >= 3:  # racing through a wait looks jumpy: dissolve across it
             d = DISSOLVE if f == 0 else max(DISSOLVE, (b - a) / f / fit)
             out.append((a, b, o, o + d, "dissolve"))
             o += d
@@ -161,7 +169,9 @@ def pieces_for(t0, t1, speeds, fit=1.0):
 
 def out_time(pieces, raw_t):
     for ra, rb, oa, ob, _ in pieces:
-        if ra <= raw_t <= rb:
+        if raw_t < ra:  # inside a stretch that was cut out: the cut
+            return oa
+        if raw_t <= rb:
             return oa + (ob - oa) * ((raw_t - ra) / (rb - ra) if rb > ra else 0)
     return pieces[-1][3] if raw_t > pieces[-1][1] else 0.0
 
@@ -173,7 +183,7 @@ def raw_at(pieces, out_t):
             if mode == "dissolve":
                 return None
             return ra + (rb - ra) * ((out_t - oa) / (ob - oa) if ob > oa else 1)
-    return pieces[-1][1]
+    return pieces[-1][1] + (out_t - pieces[-1][3])  # past the end: the recording runs on
 
 
 class Clip:
@@ -216,7 +226,8 @@ class Clip:
                     i, j = self.at(ra), self.after(rb)
                     return ((i, 1.0),) if k <= 0 else ((j, 1.0),) if k >= 1 else ((i, 1 - k), (j, k))
                 return self.interp(ra + (rb - ra) * k)
-        return ((self.at(self.pieces[-1][1]), 1.0),)
+        # past the last piece the recording runs on in real time rather than freezing
+        return self.interp(self.pieces[-1][1] + (out_t - self.pieces[-1][3]))
 
     def load(self, i):
         if i not in self.cache:
@@ -232,6 +243,40 @@ class Clip:
             j, w = rest[0]
             im = mix(im, self.load(j), w)
         return im
+
+
+def activity(folder):
+    """Where the picture changes in a recording: per frame, the box (in frame px) around the
+    biggest patch of changed pixels, or None. The camera uses it to look at what's happening
+    when nobody is clicking (a transcript filling in, notes arriving). Cached next to the frames."""
+    cache = folder / "activity.json"
+    info = json.loads((folder / "frames.json").read_text())
+    if cache.exists():
+        got = json.loads(cache.read_text())
+        if got.get("n") == len(info["frames"]):
+            return got
+    sw, sh = 320, 180
+    prev, boxes, size = None, [], None
+    kernel = np.ones((5, 5), np.uint8)
+    for f in info["frames"]:
+        im = cv2.imread(str(folder / f["file"]), cv2.IMREAD_GRAYSCALE)
+        size = size or (im.shape[1], im.shape[0])
+        small = cv2.resize(im, (sw, sh), interpolation=cv2.INTER_AREA)
+        box = None
+        if prev is not None:
+            mask = (cv2.absdiff(small, prev) > 10).astype(np.uint8)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+            if mask.sum() >= 12:  # a blinking caret or a spinner is not news
+                n, lab, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(mask, kernel))
+                k = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+                x, y, w, h = stats[k, :4]
+                fx, fy = size[0] / sw, size[1] / sh
+                box = [round(x * fx), round(y * fy), round((x + w) * fx), round((y + h) * fy)]
+        boxes.append(box)
+        prev = small
+    got = {"n": len(info["frames"]), "size": size, "t": [f["t"] for f in info["frames"]], "box": boxes}
+    cache.write_text(json.dumps(got))
+    return got
 
 
 def load_audio(path, channels=1):

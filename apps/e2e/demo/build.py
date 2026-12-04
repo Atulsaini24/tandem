@@ -19,7 +19,7 @@ import bisect, json, math, os, pathlib, re, subprocess, sys, wave
 import numpy as np
 import cv2
 from PIL import Image, ImageDraw
-from edit import (BG, FF, FPS, H, SCRIPT, SR, VEIL, W, Clip, Encoder, Particles, Pointer, Window, bump, caption_lines, clamp, draw_stage, ease_in,
+from edit import (BG, FF, activity, FPS, H, SCRIPT, SR, VEIL, W, Clip, Encoder, Particles, Pointer, Window, bump, caption_lines, clamp, draw_stage, ease_in,
                   ease_out, finish, from_pil, glitch, glow_pulse, hand_circle, imread, label_pill, load_audio, mix, out_time, over, pieces_for, raw_at,
                   smooth, soft, sparkle_ring, spring, subtitle, tint_edges, wifi_icon, zoom, font)
 
@@ -34,7 +34,7 @@ SPEC = [
     dict(id="build", rec="build"),
     dict(id="collab", rec="together", cams=["aditi", "rahul"], layout="split", start="collab", end="offline"),
     dict(id="offline", rec="together", cams=["aditi", "rahul"], layout="split", start="offline", end="end"),
-    dict(id="ai", rec="ai"),
+    dict(id="ai", rec="ai", cut=[("writing", 0.0, 0.4)]),  # the app cross-fades the empty canvas into the plan: cut past it, so the plan pops in
     dict(id="voice", rec="voice", fit=False, lead=0.15, cues={"command": "command"}, cap=780),
     dict(id="studio", rec="studio"),
     dict(id="call", rec="call", cams=["aditi", "rahul"], layout="split"),
@@ -70,7 +70,10 @@ class Scene:
         for sp in sess["speeds"]:
             a, b = marks[sp["from"]], marks[sp["to"]]
             f = sp["factor"] if "factor" in sp else max(1.0, (b - a) / max(0.01, sp["seconds"]))  # squeeze only speeds up
-            speeds.append((a, b, f))
+            speeds.append((a, b, f, f >= 3 and self.still_between(folder, a, b)))
+        for mark, d0, d1 in spec.get("cut", []):  # stretches dropped outright (a hard cut)
+            a, b = marks[mark] + d0, marks[mark] + d1
+            speeds = [sp for sp in speeds if not (a <= sp[0] and sp[1] <= b)] + [(a, b, 0, True)]
         _, raw_len = pieces_for(t0, t1, speeds)
         self.narr = voice_info(out, self.id)
         self.lead = spec.get("lead", 0.35)
@@ -110,6 +113,17 @@ class Scene:
             if c and p:
                 self.particles = Particles(c["rect"], p["rect"], n=80)
 
+    def still_between(self, folder, a, b):
+        """True if nothing changes in the middle of [a, b] on any camera, so a jump cut there is invisible."""
+        h = min(0.4, (b - a) / 4)
+        for c in self.cams:
+            frames = json.loads((folder / c / "frames.json").read_text())["frames"]
+            ts = [f["t"] for f in frames]
+            pic = [cv2.imread(str(folder / c / frames[max(0, bisect.bisect_right(ts, t) - 1)]["file"]), cv2.IMREAD_GRAYSCALE) for t in (a + h, b - h)]
+            if float(cv2.absdiff(*pic).mean()) > 3:
+                return False
+        return True
+
     def effect(self, name, ci=None):
         return next((e for e in self.fx if e["name"] == name and (ci is None or e["ci"] == ci)), None)
 
@@ -129,6 +143,7 @@ class Scene:
     def plan_camera(self):
         n = int((self.dur + 2) * FPS)
         tz, tx, ty = np.ones(n), np.full(n, W / 2), np.full(n, H / 2)
+        busy = np.zeros(n, bool)  # frames the click and effect camera owns
         self.zooms = []  # times the camera pushes in (for a whoosh)
         fill = 1 / 0.86
 
@@ -173,6 +188,7 @@ class Scene:
                     p = ptr.pos(raw) if raw else None
                     px, py = self.windows[0].to_stage(*p) if p else (mx, my)
                     tz[i], tx[i], ty[i] = zc, 0.62 * mx + 0.38 * px, 0.62 * my + 0.38 * py
+                    busy[i] = True
         for e in self.fx:
             if e["name"] in ("focus", "voiced", "restored") and "rect" in e and self.windows:
                 r = e["rect"]
@@ -184,15 +200,21 @@ class Scene:
                 self.zooms.append(e["ot"] - 0.15)
                 for i in span(e["ot"] - 0.15, e["ot"] + hold):
                     tz[i], tx[i], ty[i] = zc, cx, cy
+                    busy[i] = True
             if e["name"] == "plan":
                 for i in span(e["ot"] - 0.1, e["ot"] + 1.8):
                     tz[i], tx[i], ty[i] = 1.0, W / 2, H / 2
+                    busy[i] = True
         on = [e["ot"] for e in self.fx if e["name"] == "pagezoom" and e.get("on")]
         off = [e["ot"] for e in self.fx if e["name"] == "pagezoom" and not e.get("on")]
         for a in on:
             b = min([o for o in off if o > a], default=self.dur + 2)
             for i in span(a - 0.2, b):
+                busy[i] = True
                 tz[i], tx[i], ty[i] = fill, self.windows[0].center[0] if self.windows else W / 2, self.windows[0].center[1] if self.windows else H / 2
+        if self.windows and self.spec.get("camera", True):
+            self.follow_activity(n, tz, tx, ty, busy)
+            tz *= 1 + 0.045 * np.linspace(0, 1, n)  # a slow push all the way through, so the picture never sits dead still
         if self.layout == "phone":
             tz[:] = np.linspace(1.0, 1.06, n)
         # keep the view on the stage
@@ -201,6 +223,38 @@ class Scene:
             tx[i], ty[i] = clamp(tx[i], hw, W - hw), clamp(ty[i], hh, H - hh)
         self.cz, self.cx, self.cy = spring(tz, 5.0), spring(tx, 4.2), spring(ty, 4.2)
 
+    def follow_activity(self, n, tz, tx, ty, busy):
+        """Between clicks, frame whatever is changing on screen (a transcript filling in, notes
+        arriving), and drift back out when nothing has changed for a while."""
+        cap = 1.3 if self.layout == "full" else 1.12
+        acts = [activity(c.folder) for c in self.clips]
+        az, ax, ay = np.ones(n), np.full(n, W / 2), np.full(n, H / 2)
+        last, seen = (1.0, W / 2, H / 2), -9.0
+        for i in range(n):
+            o = i / FPS
+            raw = raw_at(self.pieces, min(o, self.length))
+            x0 = y0 = 1e9
+            x1 = y1 = -1e9
+            if raw is not None:
+                for ci, a in enumerate(acts):
+                    lo, hi = bisect.bisect_left(a["t"], raw - 0.25), bisect.bisect_right(a["t"], raw + 0.6)
+                    for b in a["box"][lo:hi]:
+                        if b:
+                            p0, p1 = self.windows[ci].to_stage(b[0], b[1]), self.windows[ci].to_stage(b[2], b[3])
+                            x0, y0, x1, y1 = min(x0, p0[0]), min(y0, p0[1]), max(x1, p1[0]), max(y1, p1[1])
+            if x1 > x0:
+                bw, bh = x1 - x0, y1 - y0
+                if bw * bh < 0.3 * W * H:
+                    last = (clamp(min(W / (bw + 700), H / (bh + 420)), 1.0, cap), (x0 + x1) / 2, (y0 + y1) / 2)
+                else:
+                    last = (1.0, W / 2, H / 2)
+                seen = o
+            az[i], ax[i], ay[i] = last if o - seen < 2.0 else (1.0, W / 2, H / 2)
+        box = np.ones(19) / 19
+        for arr, tgt in ((az, tz), (ax, tx), (ay, ty)):
+            sm = np.convolve(np.pad(arr, 9, mode="edge"), box, mode="valid")
+            tgt[~busy] = sm[~busy]
+
     def cam(self, local):
         f = clamp(local * FPS, 0, len(self.cz) - 1.001)
         i, k = int(f), f - int(f)
@@ -208,7 +262,7 @@ class Scene:
 
     # --- one frame ---
     def contents(self, local):
-        lt = clamp(local, 0.0, self.length - 1e-3)
+        lt = max(0.0, local)
         raw = raw_at(self.pieces, lt)
         out = []
         for ci, clip in enumerate(self.clips):
@@ -224,7 +278,8 @@ class Scene:
         contents = self.contents(local)
         if self.layout == "title":
             img = contents[0]
-            return img if img.shape[:2] == (H, W) else cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
+            img = img if img.shape[:2] == (H, W) else cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
+            return zoom(img, (1 + 0.035 * clamp(local / self.dur)) * extra)
         if self.layout == "phone":
             return zoom(phone_frame(contents[0]), self.cam(local)[0] * extra)
         cam = cam_fn or self.cam
@@ -238,15 +293,18 @@ class Scene:
         speed = abs(b[0] - a[0]) / c0[0] * W / 2 + math.hypot(b[1] - a[1], b[2] - a[2]) * c0[0]
         settle = clamp((c0[0] - 1) / (1 / 0.86 - 1))
         t = local + hash(self.id) % 17
+        img = draw_stage(self.windows, contents, t, c0, settle, sharp=speed <= 5)
         if speed > 5:
-            n = min(8, 2 + int(speed / 5))
+            # motion blur: the one frame smeared along the camera's path over the shutter (many
+            # cheap warped copies, so even the fast dive into a note blurs smoothly, without steps)
+            n = min(32, 4 + int(speed / 3))
             acc = np.zeros((H, W, 3), np.float32)
             for k in range(n):
-                u = local + (k / (n - 1) - 0.5) * 0.6 / FPS
-                acc += draw_stage(self.windows, contents, t, c(u), settle, sharp=False)
+                zu, xu, yu = c(local + (k / (n - 1) - 0.5) * 0.6 / FPS)
+                r = zu / c0[0]
+                m = np.float32([[r, 0, W / 2 * (1 - r) + (c0[1] - xu) * zu], [0, r, H / 2 * (1 - r) + (c0[2] - yu) * zu]])
+                acc += cv2.warpAffine(img, m, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             img = (acc / n).astype(np.uint8)
-        else:
-            img = draw_stage(self.windows, contents, t, c0, settle)
         return self.draw_stage_fx(img, local, c0, settle, t)
 
     # --- effects on a window's content (its own pixels) ---

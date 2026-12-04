@@ -886,4 +886,10 @@ The third cut moved the "camera work" into the editor, so it can be redone witho
 - draws the cursor itself, so it moves smoothly even when Chrome's frames don't;
 - adds the effects on top, and times the sound effects to the clicks and keys.
 
+Viewers called that cut "stuck". The frames were smooth, but 42% of the running time had no motion at all: the UI sat idle while the narrator spoke, and the camera only moved on clicks. Fixed in the editor, not by re-recording:
+- the camera also frames whatever is changing on screen (found by diffing the recorded frames), so a transcript filling in or notes arriving gets a push-in;
+- a slow push runs under every scene, including the title cards;
+- long waits whose middle never changes, such as the AI's "Thinking…", become jump cuts, not cross-fades, which only double-exposed the before and after;
+- footage runs on past a scene's end mark instead of freezing on its last frame.
+
 The capture stays at 1.2× pixel density: more density costs frames (1.6× gave 25 fps), and the window frame leaves room to zoom about 14% with no loss. For the landing page, the build also writes the chapters, Hindi subtitles, a 720p copy and a WebM for phones, and a silent loop that plays until someone presses play.
