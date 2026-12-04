@@ -163,6 +163,7 @@ function ModelPicker() {
  */
 export function AiAssistant({ editor }: { editor: Editor | null }) {
   const ai = useUiStore((s) => s.ai);
+  const aiModel = useUiStore((s) => s.aiModel);
   const selectionSize = useUiStore((s) => s.selection.size);
   const [mode, setMode] = useState<AiMode>("board");
   const [prompt, setPrompt] = useState("");
@@ -272,7 +273,7 @@ export function AiAssistant({ editor }: { editor: Editor | null }) {
       </div>
       <ModelPicker />
       <p className="text-center text-[10px] text-muted">
-        <Kbd>{MOD}Enter</Kbd> to run · {isHosted(model) ? "runs on the hosted AI" : "runs on this computer"} · Undo removes a whole run
+        <Kbd>{MOD}Enter</Kbd> to run · {isHosted(aiModel) ? "runs on the hosted AI" : "runs on this computer"} · Undo removes a whole run
       </p>
 
       <AnimatePresence mode="popLayout">
