@@ -292,6 +292,7 @@ changed the design — is in [`DECISIONS.md`](DECISIONS.md). Known gaps and next
 ## Demo video
 
 `node scripts/record-demo.mjs` records a 60-second demo (homepage, a deck in Present mode,
-two people merging offline edits) to `docs/tandem-demo.webm`, using your installed Chrome.
-Start the dev servers first (`pnpm dev`).
+two people merging offline edits) to `docs/tandem-demo.webm` (not committed), using your
+installed Chrome. Start the dev servers first (`pnpm dev`). The full product video on the
+landing page is made by `apps/e2e/demo` instead.
 
