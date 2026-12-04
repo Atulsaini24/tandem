@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ShapeView } from "@canvas/doc";
-import { GLIDE_MS, cullPad, cullRectFor, easeOutCubic, gridAlpha, needsRecull, parsePath, poseOf, samePose, springPop, stepTween, type Pose, type Tween } from "./render-math";
+import { GLIDE_MS, cullPad, cullRectFor, easeOutCubic, gridAlpha, needsRecull, parsePath, poseOf, samePose, springPop, stepTween, type Pose, type Tween, textResolution } from "./render-math";
 
 const pose = (x: number, y = 0, alpha = 1): Pose => ({ x, y, w: 100, h: 50, rotation: 0, alpha });
 const tween = (from: Pose, to: Pose, ms: number): Tween => ({ from, to, elapsed: 0, dispose: false, ms });
@@ -120,5 +120,15 @@ describe("grid and paths", () => {
     ]);
     expect(parsePath("bad 0.5,x ,1 0.5,0.5", 10, 10)).toEqual([{ x: 0, y: 0 }]);
     expect(parsePath(undefined, 10, 10)).toEqual([]);
+  });
+});
+
+describe("textResolution", () => {
+  it("draws text at least as sharp as the screen shows it, in a few steps", () => {
+    expect(textResolution(0.3)).toBe(2);
+    expect(textResolution(2)).toBe(2);
+    expect(textResolution(2.5)).toBe(3);
+    expect(textResolution(5)).toBe(6);
+    expect(textResolution(32)).toBe(12);
   });
 });

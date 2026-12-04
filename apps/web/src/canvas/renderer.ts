@@ -16,7 +16,7 @@ import type { Scene } from "./scene";
 import { CANVAS_THEMES, displayFill, inkColor, labelColor, type CanvasTheme } from "./theme";
 import { CHART_THEMES } from "./charts";
 import { designSvg } from "./export";
-import { GLIDE_MS, cullRectFor, easeOutCubic, gridAlpha, lerp, needsRecull, parsePath, poseOf, samePose, springPop, stepTween, type Pose, type Tween } from "./render-math";
+import { GLIDE_MS, textResolution, cullRectFor, easeOutCubic, gridAlpha, lerp, needsRecull, parsePath, poseOf, samePose, springPop, stepTween, type Pose, type Tween } from "./render-math";
 import { clampZoom, panBy, screenToWorld, stepZoom, worldToScreen, type Point, type Viewport } from "./viewport";
 
 /**
@@ -94,6 +94,9 @@ interface CursorView {
   chatText: string;
 }
 
+/** The biggest text texture we'll make, in pixels per side. */
+const MAX_TEXT_TEXTURE = 4096;
+
 /** A remote cursor: arrow + name tag, drawn in screen space so it stays the same size at any zoom. */
 function buildCursor(name: string, color: number): CursorView {
   const root = new Container();
@@ -148,6 +151,10 @@ export class Renderer {
   #theme: CanvasTheme = CANVAS_THEMES.light;
   #zoomTarget = 1;
   #zoomAnchor: Point = { x: 0, y: 0 };
+  /** Pixels per unit that shape text is drawn at: raised when zoomed in, so it stays sharp. */
+  #textRes = 2;
+  /** When the camera last stopped moving (text is re-drawn sharper only once it rests). */
+  #restingSince = 0;
   #flight: { from: Viewport; to: Viewport; elapsed: number; ms: number; arc: boolean } | undefined;
   readonly #laser = new Graphics();
   readonly #trails = new Map<string, Trail>();
@@ -464,6 +471,7 @@ export class Renderer {
     this.#updateGrid(v);
     this.#syncScene();
     this.#updateCulling(v);
+    this.#sharpenText(v);
 
     if (this.#tweens.size > 0) this.#stepTweens(dtMs);
     if (this.#arrowsDirty) this.#drawArrows();
@@ -562,6 +570,36 @@ export class Renderer {
     return intersects(visualBounds(view, this.lookup), rect);
   }
 
+  /**
+   * Text is drawn into a texture, so a label made at 2 px per unit blurs past 2× zoom.
+   * Once the camera rests, redraw the labels on screen at the zoom's resolution (in steps,
+   * so small zoom changes don't redraw anything; capped so no texture gets huge).
+   */
+  #sharpenText(v: Viewport): void {
+    const now = performance.now();
+    if (this.#flight || v.zoom !== this.#zoomTarget) {
+      this.#restingSince = now;
+      return;
+    }
+    if (now - this.#restingSince < 160) return;
+    const want = textResolution(v.zoom * Math.min(window.devicePixelRatio || 1, 2));
+    if (want === this.#textRes) return;
+    this.#textRes = want;
+    for (const id of this.#visibleOrder) {
+      const node = this.#nodes.get(id);
+      if (node) this.#sharpen(node);
+    }
+  }
+
+  #sharpen(node: ShapeNode): void {
+    for (const text of [node.label, node.caption]) {
+      if (!text) continue;
+      const fit = Math.floor(MAX_TEXT_TEXTURE / Math.max(1, text.width, text.height));
+      const res = Math.max(1, Math.min(this.#textRes, fit));
+      if (text.resolution !== res) text.resolution = res;
+    }
+  }
+
   /** Viewport culling: mount only shapes inside the padded visible world bounds. */
   #updateCulling(v: Viewport): void {
     const vw = this.visibleWorld;
@@ -589,7 +627,10 @@ export class Renderer {
         const view = this.#scene.get(id);
         if (view) node = this.#create(view, suppressPop);
       }
-      if (node) this.#layer.addChild(node.holder);
+      if (node) {
+        this.#layer.addChild(node.holder);
+        this.#sharpen(node); // scrolled into view after the last zoom
+      }
     }
     for (const node of this.#dying) this.#layer.addChild(node.holder);
     this.#arrowsDirty = true;
@@ -835,7 +876,7 @@ export class Renderer {
       node.label = undefined;
     }
     if (!node.label) {
-      node.label = wantHtml ? new HTMLText({ text: content, resolution: 2, style }) : new Text({ text: content, resolution: 2, style });
+      node.label = wantHtml ? new HTMLText({ text: content, resolution: this.#textRes, style }) : new Text({ text: content, resolution: this.#textRes, style });
       node.holder.addChild(node.label);
     } else {
       if (node.label.text !== content) node.label.text = content;
@@ -860,7 +901,7 @@ export class Renderer {
         ? { fontFamily: FONT, fontSize: 14, fontWeight: "700" as const, fill: this.#theme.muted }
         : { fontFamily: FONT, fontSize: 11, fontWeight: "700" as const, fill: this.#theme.muted };
     if (!node.caption) {
-      node.caption = new Text({ text, resolution: 2, style });
+      node.caption = new Text({ text, resolution: this.#textRes, style });
       node.holder.addChild(node.caption);
     } else {
       if (node.caption.text !== text) node.caption.text = text;
@@ -1040,7 +1081,7 @@ export class Renderer {
     }
     const style = { fontFamily: FONT, fontSize: 13, fontWeight: "600" as const, fill: this.#theme.ink };
     if (!node.label) {
-      node.label = new Text({ text, resolution: 2, style });
+      node.label = new Text({ text, resolution: this.#textRes, style });
       node.holder.addChild(node.label);
     } else if (node.label.text !== text) node.label.text = text;
     const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };

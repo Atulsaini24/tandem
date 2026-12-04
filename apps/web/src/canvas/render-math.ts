@@ -96,3 +96,10 @@ export function parsePath(points: string | undefined, w: number, h: number): Poi
   }
   return out;
 }
+
+/**
+ * The resolution to draw shape text at, for this many screen pixels per world unit: the
+ * first step at or above it (so text is never magnified), never below 2 (the default).
+ */
+const TEXT_STEPS = [2, 3, 4, 6, 8, 12] as const;
+export const textResolution = (pixelsPerUnit: number): number => TEXT_STEPS.find((step) => step >= pixelsPerUnit - 0.05) ?? 12;
