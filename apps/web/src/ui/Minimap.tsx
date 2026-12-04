@@ -82,7 +82,7 @@ export function Minimap({ editor }: { editor: Editor | null }) {
       initial={{ y: 30, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
       transition={{ ...spring, delay: 0.1 }}
-      className="pointer-events-none absolute bottom-[76px] right-4 hidden flex-col items-end gap-2 md:flex 2xl:bottom-4"
+      className="pointer-events-none absolute bottom-[76px] right-4 hidden flex-col items-end gap-2 md:flex min-[1900px]:bottom-4"
     >
       <AnimatePresence>
         {open && (
