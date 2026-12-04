@@ -11,6 +11,7 @@ import "./styles.css";
 const Home = lazy(() => import("./pages/Home"));
 const Boards = lazy(() => import("./pages/Boards"));
 const Board = lazy(() => import("./pages/Board"));
+const AuthPage = lazy(() => import("./pages/Auth"));
 const AccountDialog = lazy(() => import("./ui/Account").then((m) => ({ default: m.AccountDialog })));
 const ResetPassword = lazy(() => import("./ui/Account").then((m) => ({ default: m.ResetPassword })));
 
@@ -33,6 +34,7 @@ function Root() {
       {route.page === "boards" && <Boards />}
       {route.page === "board" && <Board key={route.docId} route={route} />}
       {route.page === "resetPassword" && <ResetPassword />}
+      {route.page === "auth" && <AuthPage mode={route.mode} {...(route.next ? { next: route.next } : {})} />}
       <Suspense fallback={null}>
         <AccountDialog />
       </Suspense>

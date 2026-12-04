@@ -15,3 +15,14 @@ describe("routes", () => {
     expect(parseRoute("/nope", "")).toEqual({ page: "home" });
   });
 });
+
+describe("sign-up and sign-in pages", () => {
+  it("routes /signup and /login, keeping only same-site return paths", () => {
+    expect(parseRoute("/signup", "")).toEqual({ page: "auth", mode: "signUp" });
+    expect(parseRoute("/login", "?next=%2Fb%2Fabc")).toEqual({ page: "auth", mode: "signIn", next: "/b/abc" });
+    expect(parseRoute("/signin", "")).toEqual({ page: "auth", mode: "signIn" });
+    for (const evil of ["https://evil.example", "//evil.example", String.raw`/\evil.example`, "javascript:alert(1)"]) {
+      expect(parseRoute("/login", `?next=${encodeURIComponent(evil)}`)).toEqual({ page: "auth", mode: "signIn" });
+    }
+  });
+});

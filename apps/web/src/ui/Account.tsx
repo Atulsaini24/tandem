@@ -17,7 +17,7 @@ import {
 import { linkProps, navigate } from "../router";
 import { Icon, initials, panel, spring } from "./kit";
 
-function Avatar({ user, size = 32 }: { user: Pick<AccountUser, "name" | "image">; size?: number }) {
+export function Avatar({ user, size = 32 }: { user: Pick<AccountUser, "name" | "image">; size?: number }) {
   const [broken, setBroken] = useState(false);
   const style = { width: size, height: size };
   return user.image && !broken ? (
@@ -47,7 +47,11 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
     return (
       <button
         type="button"
-        onClick={() => openDialog("signIn")}
+        onClick={() => {
+          // Inside a board, a dialog keeps you on it; everywhere else, the full page.
+          if (location.pathname.startsWith("/b/")) openDialog("signIn");
+          else navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
+        }}
         className={`flex h-9 items-center gap-1.5 rounded-xl border border-line bg-paper px-3 text-[13px] font-bold text-ink hover:bg-hover ${compact ? "px-2.5" : ""}`}
       >
         <Icon name="user" className="h-4 w-4" />
@@ -96,7 +100,7 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function GoogleMark() {
+export function GoogleMark() {
   return (
     <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden>
       <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7z" />
@@ -107,7 +111,7 @@ function GoogleMark() {
   );
 }
 
-function GitHubMark() {
+export function GitHubMark() {
   return (
     <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden>
       <path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z" />
@@ -154,14 +158,18 @@ function Shell({ title, subtitle, onClose, children }: { title: string; subtitle
   );
 }
 
-const errorText = (error: unknown, fallback: string): string => {
+export const errorText = (error: unknown, fallback: string): string => {
   const message = (error as { message?: string } | null)?.message;
   return message && message.length < 160 ? message : fallback;
 };
 
-/** Sign in, create an account, or ask for a password-reset email. Mounted once at the app root. */
-export function AccountDialog() {
-  const { dialog, methods, openDialog } = useAccount();
+export type AuthMode = "signIn" | "signUp" | "forgot";
+
+/**
+ * The sign-in / sign-up / reset logic, shared by the dialog (inside a board) and the full
+ * /signup and /login page. `onDone` runs once the account is in (not for "forgot").
+ */
+export function useAuthFlow(mode: AuthMode, options: { onDone: () => void; returnTo: string }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -171,34 +179,30 @@ export function AccountDialog() {
   useEffect(() => {
     setError(undefined);
     setSent(false);
-  }, [dialog]);
-  const close = (): void => openDialog(null);
-  const done = async (): Promise<void> => {
-    await refreshAccount(true);
-    close();
-    setPassword("");
-  };
+  }, [mode]);
 
   const submit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
     setBusy(true);
     setError(undefined);
     try {
-      if (dialog === "signUp") {
+      if (mode === "signUp") {
         const result = await authClient.signUp.email({ name: name.trim() || email.split("@")[0] || "You", email: email.trim(), password });
         if (result.error) throw result.error;
-        await done();
-      } else if (dialog === "signIn") {
+      } else if (mode === "signIn") {
         const result = await authClient.signIn.email({ email: email.trim(), password });
         if (result.error) throw result.error;
-        await done();
-      } else if (dialog === "forgot") {
+      } else {
         const result = await authClient.requestPasswordReset({ email: email.trim(), redirectTo: `${location.origin}/reset-password` });
         if (result.error) throw result.error;
         setSent(true);
+        return;
       }
+      await refreshAccount(true);
+      setPassword("");
+      options.onDone();
     } catch (err) {
-      setError(errorText(err, dialog === "signUp" ? "Couldn't create the account" : "Couldn't sign in"));
+      setError(errorText(err, mode === "signUp" ? "Couldn't create the account" : mode === "signIn" ? "Couldn't sign in" : "Couldn't send the email"));
     } finally {
       setBusy(false);
     }
@@ -206,13 +210,28 @@ export function AccountDialog() {
 
   const social = (provider: "google" | "github"): void => {
     setBusy(true);
-    void authClient.signIn.social({ provider, callbackURL: location.pathname + location.search + location.hash }).then((result) => {
-      if (result.error) {
-        setError(errorText(result.error, "Couldn't start sign-in"));
-        setBusy(false);
-      }
-    });
+    setError(undefined);
+    void authClient.signIn
+      .social({ provider, callbackURL: options.returnTo, errorCallbackURL: `/login?error=oauth&next=${encodeURIComponent(options.returnTo)}` })
+      .then((result) => {
+        if (result.error) {
+          setError(errorText(result.error, "Couldn't start sign-in"));
+          setBusy(false);
+        }
+      });
   };
+
+  return { name, setName, email, setEmail, password, setPassword, busy, error, sent, submit, social };
+}
+
+/** Sign in, create an account, or ask for a password-reset email. Mounted once at the app root. */
+export function AccountDialog() {
+  const { dialog, methods, openDialog } = useAccount();
+  const close = (): void => openDialog(null);
+  const { name, setName, email, setEmail, password, setPassword, busy, error, sent, submit, social } = useAuthFlow(dialog ?? "signIn", {
+    onDone: close,
+    returnTo: location.pathname + location.search + location.hash,
+  });
 
   const titles = { signIn: "Sign in to Tandem", signUp: "Create your account", forgot: "Reset your password" } as const;
   const subtitles = {
@@ -298,7 +317,7 @@ export function ResetPassword() {
         ) : state === "done" ? (
           <>
             <p className="text-[13px] text-ink">Done. Sign in with your new password.</p>
-            <button type="button" onClick={() => { navigate("/boards"); useAccount.getState().openDialog("signIn"); }} className="h-10 w-full rounded-xl bg-ink text-[14px] font-bold text-paper">
+            <button type="button" onClick={() => navigate("/login")} className="h-10 w-full rounded-xl bg-ink text-[14px] font-bold text-paper">
               Sign in
             </button>
           </>

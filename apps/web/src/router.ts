@@ -6,12 +6,14 @@ import { useSyncExternalStore } from "react";
  *   /            the homepage (scroll story)
  *   /boards      your boards + templates
  *   /b/:id       a board (?template=… fills a new one, ?mode=view opens it read-only)
+ *   /signup, /login           create an account or sign in (?next=/where/to/go/after)
  *   /reset-password?token=…   where a password-reset email lands
  */
 export type Route =
   | { readonly page: "home" }
   | { readonly page: "boards" }
   | { readonly page: "resetPassword" }
+  | { readonly page: "auth"; readonly mode: "signIn" | "signUp"; readonly next?: string }
   | {
       readonly page: "board";
       readonly docId: string;
@@ -29,6 +31,12 @@ export function parseRoute(pathname: string, search: string, hash = ""): Route {
   if (pathname === "/" && legacy && DOC_ID.test(legacy)) return board(legacy, params, hash);
   if (pathname === "/boards" || pathname === "/boards/") return { page: "boards" };
   if (pathname === "/reset-password") return { page: "resetPassword" };
+  if (pathname === "/signup" || pathname === "/login" || pathname === "/signin") {
+    const next = params.get("next") ?? "";
+    // Only our own paths: never "//evil.example" or a full URL.
+    const safe = next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : undefined;
+    return { page: "auth", mode: pathname === "/signup" ? "signUp" : "signIn", ...(safe ? { next: safe } : {}) };
+  }
   const match = /^\/b\/([^/]+)\/?$/.exec(pathname);
   if (match?.[1] && DOC_ID.test(decodeURIComponent(match[1]))) return board(decodeURIComponent(match[1]), params, hash);
   return { page: "home" };

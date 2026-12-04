@@ -5,7 +5,9 @@ import { SplitText } from "gsap/SplitText";
 import Lenis from "lenis";
 import { motion, useInView } from "motion/react";
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
+import { useAccount } from "../account";
 import { newBoardId, upsertBoard } from "../boards";
+import { Avatar } from "../ui/Account";
 import { linkProps, navigate } from "../router";
 import { Icon, Logo, type IconName } from "../ui/kit";
 import { DemoLightbox, DemoVideo, PlayGlyph } from "./home/DemoVideo";
@@ -93,6 +95,7 @@ function Nav() {
         </nav>
         <div className="ml-auto flex items-center gap-2">
           <InstallButton />
+          <HeaderAccount />
           <Magnetic href="/boards" className="relative flex h-10 items-center gap-2 overflow-hidden rounded-full bg-white px-5 text-[13px] font-bold text-[#05060a]">
             Open app <Icon name="back2" className="h-3.5 w-3.5 rotate-180" />
           </Magnetic>
@@ -479,5 +482,23 @@ function InstallButton() {
     <button type="button" onClick={() => void installApp()} className="flex h-10 items-center gap-2 rounded-full border border-white/20 px-4 text-[13px] font-bold text-white hover:bg-white/10">
       ⬇ Install app
     </button>
+  );
+}
+
+/** "Sign in" on the dark header, or your avatar once you are (hidden without accounts). */
+function HeaderAccount() {
+  const { enabled, user } = useAccount();
+  if (!enabled) return null;
+  if (user) {
+    return (
+      <a {...linkProps("/boards")} title={`Signed in as ${user.name}`} className="rounded-full ring-2 ring-white/15 transition hover:ring-white/40">
+        <Avatar user={user} size={36} />
+      </a>
+    );
+  }
+  return (
+    <a {...linkProps("/login")} className="hidden h-10 items-center rounded-full px-4 text-[13px] font-bold text-white/75 transition-colors hover:text-white sm:flex">
+      Sign in
+    </a>
   );
 }
