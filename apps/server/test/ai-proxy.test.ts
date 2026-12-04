@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { streamChat } from "@canvas/ai";
-import { createAiProxy, deltaText, toOpenAiMessages } from "../src/ai-proxy.js";
+import { createAiProxy, deltaText, pickModel, toOpenAiMessages } from "../src/ai-proxy.js";
 import { createIceRoute, STUN } from "../src/ice.js";
 
 /** An OpenAI-style streaming reply, the way Groq sends it. */
@@ -75,6 +75,32 @@ describe("hosted AI proxy", () => {
     await expect(async () => {
       for await (const _ of streamChat({ url: `${base}/ai`, model: "hosted:x", messages: [{ role: "user", content: "x" }] })) void _;
     }).rejects.toThrow(/^Hosted AI: The hosted AI failed/);
+  });
+});
+
+describe("retired models", () => {
+  it("picks the best known replacement, or any chat model", () => {
+    expect(pickModel(["whisper-large-v3", "openai/gpt-oss-20b", "openai/gpt-oss-120b"], false, "old")).toBe("openai/gpt-oss-120b");
+    expect(pickModel(["whisper-large-v3", "brand-new-chat"], false, "old")).toBe("brand-new-chat");
+    expect(pickModel(["openai/gpt-oss-120b"], true, "old")).toBeUndefined();
+    expect(pickModel(["qwen/qwen3.8-27b"], true, "old")).toBe("qwen/qwen3.8-27b");
+  });
+
+  it("switches to a live model when the provider says the configured one is gone", async () => {
+    const asked: string[] = [];
+    const fake: typeof fetch = async (url, init) => {
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "whisper-large-v3" }, { id: "openai/gpt-oss-120b" }] });
+      const name = (JSON.parse(String(init?.body)) as { model: string }).model;
+      asked.push(name);
+      return name === "retired-model" ? Response.json({ error: { code: "model_not_found" } }, { status: 404 }) : sse(["hello"]);
+    };
+    const base = await serve(createAiProxy({ apiKey: "k", model: "retired-model", fetch: fake }));
+    let text = "";
+    for await (const chunk of streamChat({ url: `${base}/ai`, model: "hosted:x", messages: [{ role: "user", content: "hi" }] })) text += chunk.content;
+    expect(text).toBe("hello");
+    expect(asked).toEqual(["retired-model", "openai/gpt-oss-120b"]);
+    const tags = (await (await fetch(`${base}/ai/api/tags`)).json()) as { models: Array<{ name: string }> };
+    expect(tags.models[0]?.name).toBe("hosted:openai/gpt-oss-120b"); // remembered
   });
 });
 

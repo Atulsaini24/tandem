@@ -9,8 +9,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
  *
  *   AI_API_KEY        provider key (required; without it /ai answers 404 and the app says so)
  *   AI_BASE_URL       OpenAI-compatible base URL (https://api.groq.com/openai/v1)
- *   AI_MODEL          text model (llama-3.3-70b-versatile)
+ *   AI_MODEL          text model (openai/gpt-oss-120b)
  *   AI_VISION_MODEL   optional model that reads photos (photo → board)
+ *
+ * Providers retire models often. When the configured one is gone, the proxy asks the
+ * provider which models it has and switches to the best one it knows, so the AI keeps
+ * working without anyone editing settings.
  */
 export interface AiProxyOptions {
   readonly apiKey: string;
@@ -43,6 +47,19 @@ interface ChatBody {
 
 const MAX_BODY = 6 * 1024 * 1024; // a phone photo, base64
 
+/** Replacements to try, best first, when the configured model has been retired. */
+export const TEXT_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile", "gpt-4o-mini"];
+export const VISION_MODELS = ["qwen/qwen3.8-27b", "meta-llama/llama-4-scout-17b-16e-instruct", "gpt-4o-mini"];
+
+/** Picks a replacement from the provider's model list (undefined if none fits). */
+export function pickModel(available: readonly string[], vision: boolean, avoid: string): string | undefined {
+  const ok = available.filter((id) => id !== avoid);
+  const known = (vision ? VISION_MODELS : TEXT_MODELS).find((id) => ok.includes(id));
+  if (known || vision) return known;
+  // Not a model we know: any chat model (skip speech, safety and embedding ones).
+  return ok.find((id) => !/whisper|tts|guard|embed|moderation|playai|orpheus/i.test(id));
+}
+
 /** Ollama messages → OpenAI ones (images become content parts). */
 export function toOpenAiMessages(messages: readonly OllamaMessage[], format: unknown): unknown[] {
   const out: unknown[] = messages.map((m) =>
@@ -74,7 +91,8 @@ export function deltaText(data: string): string | undefined {
 
 export function createAiProxy(options: AiProxyOptions) {
   const baseUrl = (options.baseUrl ?? "https://api.groq.com/openai/v1").replace(/\/$/, "");
-  const model = options.model ?? "llama-3.3-70b-versatile";
+  let model = options.model ?? "openai/gpt-oss-120b";
+  let visionModel = options.visionModel;
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const now = options.now ?? Date.now;
   const perMinute = options.perMinute ?? 20;
@@ -120,6 +138,22 @@ export function createAiProxy(options: AiProxyOptions) {
     return Buffer.concat(chunks).toString("utf8");
   }
 
+  /** True when the provider says the model doesn't exist (or was decommissioned). */
+  async function retired(response: Response): Promise<boolean> {
+    if (response.status === 404) return true;
+    if (response.status !== 400) return false;
+    const text = await response.clone().text().catch(() => "");
+    return /decommission|model_not_found|does not exist|not found/i.test(text);
+  }
+
+  /** The provider's best current model, from its /models list. */
+  async function replacement(vision: boolean, avoid: string): Promise<string | undefined> {
+    const response = await fetchImpl(`${baseUrl}/models`, { headers: { authorization: `Bearer ${options.apiKey}` } });
+    if (!response.ok) return undefined;
+    const list = (await response.json()) as { data?: Array<{ id?: string }> };
+    return pickModel((list.data ?? []).flatMap((m) => (m.id ? [m.id] : [])), vision, avoid);
+  }
+
   async function chat(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!allow(visitorOf(req))) return json(res, 429, { error: "The free AI is busy for you right now: wait a minute and try again." });
     const raw = await readBody(req);
@@ -133,18 +167,15 @@ export function createAiProxy(options: AiProxyOptions) {
     const messages = Array.isArray(body.messages) ? body.messages : [];
     if (messages.length === 0) return json(res, 400, { error: "no messages" });
     const wantsVision = messages.some((m) => (m.images?.length ?? 0) > 0);
-    if (wantsVision && !options.visionModel) return json(res, 400, { error: "Photo → board isn't available on the hosted AI here." });
-    const upstreamModel = wantsVision ? (options.visionModel as string) : model;
-
+    if (wantsVision && !visionModel) return json(res, 400, { error: "Photo → board isn't available on the hosted AI here." });
     const controller = new AbortController();
     res.on("close", () => controller.abort()); // the browser stopped: stop paying for tokens
-    let upstream: Response;
-    try {
-      upstream = await fetchImpl(`${baseUrl}/chat/completions`, {
+    const send = (name: string) =>
+      fetchImpl(`${baseUrl}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${options.apiKey}` },
         body: JSON.stringify({
-          model: upstreamModel,
+          model: name,
           messages: toOpenAiMessages(messages, body.format),
           stream: true,
           temperature: body.options?.temperature ?? 0.3,
@@ -152,6 +183,19 @@ export function createAiProxy(options: AiProxyOptions) {
         }),
         signal: controller.signal,
       });
+    let upstream: Response;
+    try {
+      const current = wantsVision ? (visionModel as string) : model;
+      upstream = await send(current);
+      if (await retired(upstream)) {
+        const next = await replacement(wantsVision, current);
+        if (next) {
+          console.warn(`ai: model ${current} is gone; switching to ${next}`);
+          if (wantsVision) visionModel = next;
+          else model = next;
+          upstream = await send(next);
+        }
+      }
     } catch {
       return json(res, 502, { error: "The hosted AI couldn't be reached." });
     }
@@ -194,7 +238,7 @@ export function createAiProxy(options: AiProxyOptions) {
     const path = (req.url ?? "").split("?")[0];
     if (path === "/ai/api/tags" && req.method === "GET") {
       json(res, 200, {
-        models: [{ name: `${HOSTED}${model}`, size: 0 }, ...(options.visionModel ? [{ name: `${HOSTED_VISION}${options.visionModel}`, size: 0 }] : [])],
+        models: [{ name: `${HOSTED}${model}`, size: 0 }, ...(visionModel ? [{ name: `${HOSTED_VISION}${visionModel}`, size: 0 }] : [])],
       });
       return true;
     }

@@ -19,7 +19,7 @@ services:
       - key: AI_API_KEY
         sync: false
       - key: AI_VISION_MODEL
-        value: meta-llama/llama-4-scout-17b-16e-instruct
+        value: qwen/qwen3.8-27b
       - key: TURN_CF_KEY_ID
         sync: false
       - key: TURN_CF_API_TOKEN
