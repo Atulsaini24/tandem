@@ -29,6 +29,8 @@ export type EditCommand =
       readonly seq: number;
       readonly id: NodeId;
       readonly nextText: string;
+      /** The text the editor started from; set when others may have typed since. */
+      readonly baseText?: string;
       readonly group?: number;
     }
   | {

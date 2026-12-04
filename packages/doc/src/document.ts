@@ -126,6 +126,75 @@ const OPTIONAL_KEYS = { label: "", rotation: 0, points: "", from: "", to: "", au
 type OptionalKey = keyof typeof OPTIONAL_KEYS;
 const isOptional = (key: string): key is OptionalKey => key in OPTIONAL_KEYS;
 export const MAX_LABEL_CHARS = 500;
+
+/** One contiguous change to a string, in code points. */
+export interface TextSplice {
+  readonly index: number;
+  readonly deleteCount: number;
+  readonly insert: string;
+}
+
+/** The single splice that turns `from` into `to` (common prefix and suffix kept). */
+export function diffSplice(from: string, to: string): TextSplice {
+  const a = Array.from(from);
+  const b = Array.from(to);
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix += 1;
+  let suffix = 0;
+  while (suffix < a.length - prefix && suffix < b.length - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix += 1;
+  return { index: prefix, deleteCount: a.length - prefix - suffix, insert: b.slice(prefix, b.length - suffix).join("") };
+}
+
+/**
+ * My change (`base` → `mine`) moved onto text someone else has changed since (`base` →
+ * `theirs`), as splices on `theirs`, highest index first (apply them in order). Their change
+ * always survives whole: my delete skips over text they inserted, and where we both
+ * deleted the same letters they're gone once.
+ */
+export function rebaseSplice(base: string, mine: string, theirs: string): TextSplice[] {
+  const b = Array.from(base);
+  const remote = diffSplice(base, theirs);
+  const a0 = remote.index;
+  const a1 = remote.index + remote.deleteCount;
+  const inserted = Array.from(remote.insert).length;
+  const shift = inserted - remote.deleteCount;
+  // The same change can often be placed in several spots ("two " vs " two" out of
+  // "one two three"); the diff picks the rightmost. Slide it left while that stays the
+  // same change, to the first spot clear of their edit (if there is one).
+  const first = diffSplice(base, mine);
+  let i = first.index;
+  let j = first.index + first.deleteCount;
+  let ins = Array.from(first.insert);
+  const overlap = (x: number, y: number): number => (y > x ? Math.max(0, Math.min(y, a1) - Math.max(x, a0)) : x > a0 && x < a1 ? 1 : 0);
+  let best = { i, j, ins, cost: overlap(i, j) };
+  for (let steps = 0; best.cost > 0 && steps < MAX_LABEL_CHARS && i > 0; steps += 1) {
+    const last = ins.length > 0 ? ins[ins.length - 1] : b[i - 1];
+    if (last !== b[j - 1]) break;
+    ins = ins.length > 0 ? [b[i - 1] ?? "", ...ins.slice(0, -1)] : ins;
+    i -= 1;
+    j -= 1;
+    // Only a spot clear of their edit is worth moving to: a partial overlap would just
+    // trade their letters for my neighbours'.
+    if (overlap(i, j) === 0) best = { i, j, ins, cost: 0 };
+  }
+  const insert = best.ins.join("");
+  if (best.j <= a0) return [{ index: best.i, deleteCount: best.j - best.i, insert }];
+  if (best.i >= a1) return [{ index: best.i + shift, deleteCount: best.j - best.i, insert }];
+  // Overlapping: delete my letters on either side of their edit, never theirs.
+  const r1 = a0 + inserted;
+  const splices: TextSplice[] = [];
+  if (best.j > a1) splices.push({ index: r1, deleteCount: best.j + shift - r1, insert: best.i >= a0 ? insert : "" });
+  else if (best.i >= a0) splices.push({ index: r1, deleteCount: 0, insert });
+  if (best.i < a0) splices.push({ index: best.i, deleteCount: a0 - best.i, insert });
+  return splices;
+}
+
+/** `rebaseSplice` applied: the text with both changes in it. */
+export function mergeText(base: string, mine: string, theirs: string): string {
+  const chars = Array.from(theirs);
+  for (const { index, deleteCount, insert } of rebaseSplice(base, mine, theirs)) chars.splice(index, deleteCount, ...Array.from(insert));
+  return chars.join("");
+}
 export const MAX_POINTS_CHARS = 40_000;
 export const MAX_DATA_CHARS = 24_000;
 const MAX_REF_CHARS = 80;
@@ -593,28 +662,17 @@ export class CanvasDocument {
    * Diff `nextText` against the shape's current label and apply the minimal
    * FugueText delete + insert splice.
    */
-  setLabelText(id: NodeId, nextText: string, options?: EditOptions): DocDelta {
+  setLabelText(id: NodeId, nextText: string, options?: EditOptions, baseText?: string): DocDelta {
     const current = this.shape(id)?.label ?? "";
-    const curChars = Array.from(current);
-    const nextChars = Array.from(nextText).slice(0, MAX_LABEL_CHARS);
-
-    let prefix = 0;
-    while (prefix < curChars.length && prefix < nextChars.length && curChars[prefix] === nextChars[prefix]) {
-      prefix += 1;
-    }
-
-    let suffix = 0;
-    while (
-      suffix < curChars.length - prefix &&
-      suffix < nextChars.length - prefix &&
-      curChars[curChars.length - 1 - suffix] === nextChars[nextChars.length - 1 - suffix]
-    ) {
-      suffix += 1;
-    }
-
-    const deleteCount = curChars.length - prefix - suffix;
-    const insert = nextChars.slice(prefix, nextChars.length - suffix).join("");
-    return this.editLabel(id, { index: prefix, deleteCount, insert }, options);
+    const next = Array.from(nextText).slice(0, MAX_LABEL_CHARS).join("");
+    // The editor changed `baseText` into `nextText`. If others typed into the label since
+    // the editor last saw it, replay only the editor's own change on top of theirs, so
+    // both people's letters survive (diffing against `current` would delete theirs).
+    const splices = baseText !== undefined && baseText !== current ? rebaseSplice(baseText, next, current) : [diffSplice(current, next)];
+    const parts = splices.map((splice) => this.editLabel(id, splice, options)).filter((d) => d !== EMPTY_DELTA);
+    if (parts.length <= 1) return parts[0] ?? EMPTY_DELTA;
+    const texts = parts.flatMap((d) => d.texts ?? []).map(([, t]) => t);
+    return { tree: [], props: [], texts: [[id, { inserts: texts.flatMap((t) => t.inserts), deletes: texts.flatMap((t) => t.deletes) }]] };
   }
 
   /** Apply a Peritext formatting mark over `[startIndex, endIndex)` on a shape's label. */

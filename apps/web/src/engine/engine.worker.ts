@@ -76,7 +76,7 @@ async function edit(replica: OfflineReplica, command: EditCommand): Promise<DocD
     case "update":
       return doc.updateShapes(command.updates, options);
     case "editText":
-      return doc.setLabelText(command.id, command.nextText, options);
+      return doc.setLabelText(command.id, command.nextText, options, command.baseText);
     case "formatText":
       return doc.formatLabel(command.id, command.startIndex, command.endIndex, command.mark, command.active);
     case "delete":

@@ -1,3 +1,4 @@
+import { mergeText } from "@canvas/doc";
 import { motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Editor } from "../canvas/editor";
@@ -31,6 +32,16 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
   /** The label as the board last had it, and the last label I sent myself. */
   const seen = useRef(initial.current);
   const sent = useRef<string | undefined>(undefined);
+  /** The text this box last agreed with the board on: my edits are sent as changes from it. */
+  const base = useRef(initial.current);
+  /** Send what's in the box as my change since `base`. */
+  const sendLive = (): void => {
+    const text = ref.current?.value ?? "";
+    if (!text.trim() || text === base.current) return;
+    sent.current = text;
+    editor.setLabel(id, text, base.current);
+    base.current = text;
+  };
   const live = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [, force] = useState(0);
   const caretTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -71,22 +82,20 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
       if (remoteLabel === seen.current) return;
       seen.current = remoteLabel;
       if (remoteLabel === sent.current) return;
-      setValue((prev) => {
-        if (prev === remoteLabel) return prev;
-        const node = ref.current;
-        if (node && document.activeElement === node) {
-          const start = node.selectionStart ?? prev.length;
-          const end = node.selectionEnd ?? prev.length;
-          requestAnimationFrame(() => {
-            if (ref.current) {
-              const clampedStart = Math.min(start, remoteLabel.length);
-              const clampedEnd = Math.min(end, remoteLabel.length);
-              ref.current.setSelectionRange(clampedStart, clampedEnd);
-            }
-          });
-        }
-        return remoteLabel;
-      });
+      const node = ref.current;
+      const prev = node?.value ?? "";
+      // Keep whatever I typed but haven't sent yet: it goes on top of their text.
+      const next = prev === base.current ? remoteLabel : mergeText(base.current, prev, remoteLabel);
+      base.current = remoteLabel;
+      if (next === prev) return;
+      if (node && document.activeElement === node) {
+        // Carets stay on the same letters: shift them past text inserted before them.
+        const move = shiftThrough(prev, next);
+        const start = move(node.selectionStart ?? prev.length);
+        const end = move(node.selectionEnd ?? prev.length);
+        requestAnimationFrame(() => ref.current?.setSelectionRange(start, end));
+      }
+      setValue(next);
     }, 100);
     return () => clearInterval(timer);
   }, [editor, id]);
@@ -123,7 +132,7 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
     // Read the box itself: a fast Enter can arrive before React has re-rendered with the
     // last keystrokes, and `value` would then save stale (even empty) text.
     const text = ref.current?.value ?? value;
-    if (commit) editor.setLabel(id, text.trim());
+    if (commit) editor.setLabel(id, text.trim(), base.current);
     else editor.setLabel(id, initial.current.trim() ? initial.current : "");
     useUiStore.getState().setEditing(undefined);
   };
@@ -187,10 +196,7 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
         setValue(next);
         clearTimeout(live.current);
         live.current = setTimeout(() => {
-          if (next.trim()) {
-            sent.current = next;
-            editor.setLabel(id, next);
-          }
+          sendLive();
           // Anchor the caret against the text the others now have.
           reportCaret();
         }, LIVE_MS);
@@ -209,8 +215,7 @@ function EditorBox({ editor, id }: { editor: Editor; id: string }) {
             const end = node.selectionEnd ?? 0;
             if (end > start) {
               const mark = e.key.toLowerCase() === "b" ? "bold" : e.key.toLowerCase() === "i" ? "italic" : "code";
-              sent.current = node.value;
-              editor.setLabel(id, node.value);
+              sendLive();
               editor.formatLabel(id, start, end, mark, true);
             }
           }
@@ -308,4 +313,15 @@ export function TypingFlags({ editor }: { editor: Editor | null }) {
       })}
     </>
   );
+}
+
+/** Where a caret in `before` lands in `after`, when one contiguous stretch changed. */
+function shiftThrough(before: string, after: string): (caret: number) => number {
+  let prefix = 0;
+  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix += 1;
+  let suffix = 0;
+  while (suffix < before.length - prefix && suffix < after.length - prefix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix += 1;
+  const removedEnd = before.length - suffix;
+  const insertedEnd = after.length - suffix;
+  return (caret) => (caret <= prefix ? caret : caret >= removedEnd ? caret + (insertedEnd - removedEnd) : insertedEnd);
 }

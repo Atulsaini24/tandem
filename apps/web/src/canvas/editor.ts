@@ -1,4 +1,4 @@
-import { MAX_LABEL_CHARS, formatPoints, type MarkType, type NodeId, type ShapeKind, type ShapeProps, type ShapeView } from "@canvas/doc";
+import { MAX_LABEL_CHARS, formatPoints, mergeText, type MarkType, type NodeId, type ShapeKind, type ShapeProps, type ShapeView } from "@canvas/doc";
 import { upsertBoard } from "../boards";
 import { EngineClient } from "../engine/engine-client";
 import type { EngineEvent } from "../engine/protocol";
@@ -399,7 +399,11 @@ export class Editor {
     useUiStore.getState().setEditing(id);
   }
 
-  setLabel(id: NodeId, label: string): void {
+  /**
+   * Set a shape's text. `base` is the text the caller's change started from: when others
+   * typed into the label since, only the caller's own change is applied on top of theirs.
+   */
+  setLabel(id: NodeId, label: string, base?: string): void {
     const current = this.scene.get(id);
     if (!current || this.locked) return;
     const clean = Array.from(label).slice(0, MAX_LABEL_CHARS).join("");
@@ -408,11 +412,12 @@ export class Editor {
       this.deleteShapes([id]);
       return;
     }
-    if ((current.label ?? "") === clean) return;
+    if ((current.label ?? "") === clean || base === clean) return;
     this.#flush();
     const seq = this.engine.nextSeq();
-    this.scene.updateLocal([{ id, patch: { label: clean } }], seq);
-    this.engine.send({ type: "editText", seq, id, nextText: clean });
+    const merged = base !== undefined && base !== (current.label ?? "") ? mergeText(base, clean, current.label ?? "") : clean;
+    this.scene.updateLocal([{ id, patch: { label: merged } }], seq);
+    this.engine.send({ type: "editText", seq, id, nextText: clean, ...(base !== undefined ? { baseText: base } : {}) });
   }
 
   /** Apply a Peritext formatting mark (bold, italic, code) to `[startIndex, endIndex)` of a label. */

@@ -75,6 +75,32 @@ test("two people see each other's notes and presence", async ({ browser }) => {
   await expect.poll(() => labels(alice)).toEqual(["from alice", "from bob"]);
 });
 
+test("two people typing in the same note at once both keep their words", async ({ browser }) => {
+  const path = board();
+  const alice = await person(browser, path);
+  const bob = await person(browser, path);
+  await addNote(alice, "plan", 400, 300);
+  await expect.poll(() => labels(bob)).toEqual(["plan"]);
+
+  // Both open the note and type at the same moment: Alice at the end, Bob at the start.
+  const open = (page: Page) =>
+    page.evaluate(() => {
+      const editor = Reflect.get(globalThis, "__editor") as { scene: { ordered(): { id: string }[] } };
+      const ui = Reflect.get(globalThis, "__ui") as { getState(): { setEditing(id: string): void } };
+      const note = editor.scene.ordered()[0];
+      if (note) ui.getState().setEditing(note.id);
+    });
+  await Promise.all([open(alice), open(bob)]);
+  const aliceBox = alice.locator("textarea.z-20");
+  const bobBox = bob.locator("textarea.z-20");
+  await aliceBox.press("End");
+  await bobBox.press("Home");
+  await Promise.all([aliceBox.pressSequentially(" for launch", { delay: 45 }), bobBox.pressSequentially("Our ", { delay: 120 })]);
+  await Promise.all([aliceBox.press("Enter"), bobBox.press("Enter")]);
+
+  for (const page of [alice, bob]) await expect.poll(() => labels(page)).toEqual(["Our plan for launch"]);
+});
+
 test("edits made offline merge when the browser reconnects", async ({ browser }) => {
   const path = board();
   const alice = await person(browser, path);
