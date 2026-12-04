@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { offerPhoto } from "../canvas/features";
-import { listModels, type ModelInfo } from "../canvas/ai-models";
+import { isHosted, listModels, type ModelInfo } from "../canvas/ai-models";
 import type { Editor } from "../canvas/editor";
 import { useUiStore } from "../state/ui-store";
 import { Icon, Kbd, MOD, spring, type IconName } from "./kit";
@@ -272,7 +272,7 @@ export function AiAssistant({ editor }: { editor: Editor | null }) {
       </div>
       <ModelPicker />
       <p className="text-center text-[10px] text-muted">
-        <Kbd>{MOD}Enter</Kbd> to run · runs on this computer · Undo removes a whole run
+        <Kbd>{MOD}Enter</Kbd> to run · {isHosted(model) ? "runs on the hosted AI" : "runs on this computer"} · Undo removes a whole run
       </p>
 
       <AnimatePresence mode="popLayout">
