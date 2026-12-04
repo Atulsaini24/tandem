@@ -16,6 +16,8 @@ import { Scene } from "./scene";
 import { applyPendingMerge, seedBranch } from "./branch";
 import { templateById, type TemplateId, TEMPLATES, INK, NOTE_COLORS } from "./templates";
 import { CANVAS_THEMES } from "./theme";
+import { syncUrl } from "./sync-url";
+import { loadIceServers } from "./ice";
 import type { Point } from "./viewport";
 
 export const PALETTE = [0x2f63ff, 0xef6b3a, 0x1e8f5a, 0x7b55e7, 0xdd4f78, 0x137d77, 0xc98a12, 0x111318] as const;
@@ -39,13 +41,6 @@ export interface BoardTarget {
   readonly template?: string | undefined;
 }
 
-function syncUrl(): string {
-  const configured = import.meta.env.VITE_SYNC_URL as string | undefined;
-  const scheme = location.protocol === "https:" ? "wss" : "ws";
-  // "same-origin": the sync server also serves this page (a single deployed service).
-  if (configured === "same-origin") return `${scheme}://${location.host}`;
-  return configured ?? `${scheme}://${location.hostname}:8787`;
-}
 
 /** The offline toggle is a per-viewer convenience: remembered across reloads. */
 const offlineKey = (docId: string): string => `canvas:offline:${docId}`;
@@ -181,6 +176,7 @@ export class Editor {
     ui.setTitle(undefined);
     ui.setSelection(new Set());
     const url = syncUrl();
+    void loadIceServers(); // TURN logins (if the server has any) before the first call
     if (!this.#p2p) this.#p2p = new P2pMesh(this.engine);
     this.engine.send({
       type: "connect",

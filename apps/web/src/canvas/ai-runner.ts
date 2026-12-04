@@ -62,6 +62,14 @@ export class AiRunner {
   #abort: AbortController | undefined;
 
   constructor(editor: Editor) {
+    // Use a model that can actually answer here: the saved one if it's available, else the
+    // best available (local Ollama first, then the server's hosted AI). Not saved, so a
+    // laptop whose Ollama is briefly off keeps its choice.
+    void listModels().then((list) => {
+      const current = useUiStore.getState().aiModel;
+      const first = list[0];
+      if (first && !list.some((m) => m.name === current)) useUiStore.setState({ aiModel: first.name });
+    });
     this.#editor = editor;
   }
 

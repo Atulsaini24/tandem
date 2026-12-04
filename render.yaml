@@ -14,3 +14,13 @@ services:
     envVars:
       - key: DATABASE_URL
         sync: false
+      # Optional: hosted AI (a free Groq key) and TURN for calls (free Cloudflare TURN key).
+      # Leave blank to skip; secrets are entered in Render, never committed.
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_VISION_MODEL
+        value: meta-llama/llama-4-scout-17b-16e-instruct
+      - key: TURN_CF_KEY_ID
+        sync: false
+      - key: TURN_CF_API_TOKEN
+        sync: false

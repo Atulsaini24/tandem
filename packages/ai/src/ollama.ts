@@ -46,8 +46,13 @@ interface OllamaLine {
   eval_duration?: number;
 }
 
+/** The sync server's hosted AI lives under /ai and speaks the same protocol. */
+const isHostedUrl = (url: string): boolean => /\/ai\/?$/.test(url);
+
 export async function* streamChat(options: ChatOptions): AsyncGenerator<ChatChunk> {
   const fetchImpl = options.fetch ?? globalThis.fetch;
+  const hosted = isHostedUrl(options.url);
+  const who = hosted ? "Hosted AI" : "Ollama";
   let response: Response;
   try {
     response = await fetchImpl(`${options.url.replace(/\/$/, "")}/api/chat`, {
@@ -65,7 +70,7 @@ export async function* streamChat(options: ChatOptions): AsyncGenerator<ChatChun
     });
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    throw new OllamaError(`Can't reach Ollama at ${options.url}. Is it running? (ollama serve)`);
+    throw new OllamaError(hosted ? "Can't reach the hosted AI. Check your connection and try again." : `Can't reach Ollama at ${options.url}. Is it running? (ollama serve)`);
   }
   if (!response.ok || !response.body) {
     let detail = `HTTP ${response.status}`;
@@ -74,8 +79,8 @@ export async function* streamChat(options: ChatOptions): AsyncGenerator<ChatChun
     } catch {
       // keep the status
     }
-    if (/not found/i.test(detail)) detail += ` (run: ollama pull ${options.model})`;
-    throw new OllamaError(`Ollama: ${detail}`);
+    if (!hosted && /not found/i.test(detail)) detail += ` (run: ollama pull ${options.model})`;
+    throw new OllamaError(`${who}: ${detail}`);
   }
 
   const reader = response.body.getReader();
@@ -94,7 +99,7 @@ export async function* streamChat(options: ChatOptions): AsyncGenerator<ChatChun
       } catch {
         continue; // never fail the whole answer on one garbled line
       }
-      if (parsed.error) throw new OllamaError(`Ollama: ${parsed.error}`);
+      if (parsed.error) throw new OllamaError(`${who}: ${parsed.error}`);
       yield {
         content: parsed.message?.content ?? "",
         done: parsed.done === true,

@@ -9,6 +9,7 @@ import { defineConfig, devices } from "@playwright/test";
 const port = 8899;
 export default defineConfig({
   testDir: "tests",
+  globalSetup: "./fake-ai.ts",
   timeout: 60_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
@@ -23,7 +24,8 @@ export default defineConfig({
   },
   webServer: {
     command: "node ../server/dist/main.js",
-    env: { PORT: String(port), STATIC_DIR: "../web/dist", GC_INTERVAL_MS: "0", DATABASE_URL: "", REDIS_URL: "" },
+    // The hosted AI points at a fake provider (fake-ai.ts), so "AI without Ollama" is tested.
+    env: { PORT: String(port), STATIC_DIR: "../web/dist", GC_INTERVAL_MS: "0", DATABASE_URL: "", REDIS_URL: "", AI_API_KEY: "test-key", AI_BASE_URL: "http://127.0.0.1:8898/v1", AI_MODEL: "fake-model" },
     url: `http://localhost:${port}/health`,
     reuseExistingServer: !process.env.CI,
   },

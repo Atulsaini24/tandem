@@ -47,7 +47,7 @@ export function Voice({ editor }: { editor: Editor | null }) {
     // reached (e.g. on a phone, or a hosted copy), instead of failing after you've spoken.
     void listModels().then((models) => {
       if (models.length > 0 || stopped) return;
-      useUiStore.getState().setNotice("Voice uses the local AI (Ollama on your computer), and it isn't reachable from here.");
+      useUiStore.getState().setNotice("Voice needs the AI, and none is available here: start Ollama, or set up the hosted AI on the server.");
       useUiStore.getState().setVoice({ mode: "off" });
     });
     const r = new Ctor();

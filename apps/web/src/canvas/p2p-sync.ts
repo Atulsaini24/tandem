@@ -1,4 +1,5 @@
 import type { EngineClient } from "../engine/engine-client";
+import { currentIce } from "./ice";
 import type { EngineEvent } from "../engine/protocol";
 
 /**
@@ -20,24 +21,6 @@ interface PeerLink {
   dc: RTCDataChannel | undefined;
 }
 
-/**
- * Public STUN lets two browsers on different networks find a direct path (most home and
- * office NATs). Without any, only devices on the same network connect peer to peer, and
- * everything else takes the longer trip through the server. VITE_ICE_SERVERS overrides
- * (add a TURN server there for strict mobile networks).
- */
-export const DEFAULT_ICE: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
-
-function iceServers(): RTCIceServer[] {
-  const raw = (import.meta.env as Record<string, string | undefined>).VITE_ICE_SERVERS;
-  if (!raw) return DEFAULT_ICE;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as RTCIceServer[]) : [];
-  } catch {
-    return [];
-  }
-}
 
 function parseSignal(data: string): P2pSignal | undefined {
   try {
@@ -104,7 +87,7 @@ export class P2pMesh {
     const existing = this.#links.get(peerId);
     if (existing) return existing;
 
-    const pc = new RTCPeerConnection({ iceServers: iceServers() });
+    const pc = new RTCPeerConnection({ iceServers: currentIce() });
     const link: PeerLink = { pc, queued: [], dc: undefined };
     this.#links.set(peerId, link);
 

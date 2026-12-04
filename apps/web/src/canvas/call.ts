@@ -1,7 +1,7 @@
 import type { Presence } from "@canvas/sync";
 import { useUiStore } from "../state/ui-store";
 import type { Editor } from "./editor";
-import { DEFAULT_ICE } from "./p2p-sync";
+import { currentIce } from "./ice";
 
 /**
  * Video calls on the board: everyone in the call connects to everyone else (a mesh, fine
@@ -37,16 +37,6 @@ interface Link {
   readonly peer: CallPeer;
 }
 
-function iceServers(): RTCIceServer[] {
-  const raw = (import.meta.env as Record<string, string | undefined>).VITE_ICE_SERVERS;
-  if (!raw) return DEFAULT_ICE;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as RTCIceServer[]) : [];
-  } catch {
-    return [];
-  }
-}
 
 const parseSignal = (data: string): Signal | undefined => {
   try {
@@ -177,7 +167,7 @@ export class Call {
   #connect(id: string, name: string, color: number): Link {
     const existing = this.#links.get(id);
     if (existing) return existing;
-    const pc = new RTCPeerConnection({ iceServers: iceServers() });
+    const pc = new RTCPeerConnection({ iceServers: currentIce() });
     const peer: CallPeer = { id, name, color, stream: undefined, mic: true, cam: true, state: "new" };
     const link: Link = { pc, queued: [], peer };
     this.#links.set(id, link);

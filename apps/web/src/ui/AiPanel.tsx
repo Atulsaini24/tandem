@@ -139,7 +139,7 @@ function ModelPicker() {
     };
   }, []);
   if (models && models.length === 0) {
-    return <p className="rounded-xl bg-bad/10 px-3 py-2 text-[11px] text-bad">Ollama isn't running. Start it to use the AI.</p>;
+    return <p className="rounded-xl bg-bad/10 px-3 py-2 text-[11px] text-bad">No AI available: start Ollama on this computer, or ask whoever runs this site to set up the hosted AI.</p>;
   }
   return (
     <label className="flex items-center gap-2 rounded-xl border border-line bg-field px-2.5 py-1.5">

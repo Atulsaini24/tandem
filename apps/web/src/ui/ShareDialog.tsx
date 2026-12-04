@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import type { Editor } from "../canvas/editor";
 import { useUiStore } from "../state/ui-store";
+import { syncHttpUrl } from "../canvas/sync-url";
 import { Icon, panel, spring } from "./kit";
 
 type Access = "editor" | "viewer";
@@ -13,12 +14,6 @@ interface Links {
   readonly enforced: boolean;
 }
 
-function syncHttpUrl(): string {
-  const configured = import.meta.env.VITE_SYNC_URL as string | undefined;
-  if (configured === "same-origin") return location.origin;
-  if (configured) return configured.replace(/^ws/, "http");
-  return `${location.protocol}//${location.hostname}:8787`;
-}
 
 /**
  * Builds the two links. With auth on (AUTH_SECRET on the server), the server mints a

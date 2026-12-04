@@ -1,3 +1,5 @@
+import { syncHttpUrl } from "./sync-url";
+
 /**
  * Which local model the AI uses. Bigger = smarter and slower. The choice is a per-viewer
  * convenience in localStorage; the default is the best model that's actually installed.
@@ -26,7 +28,14 @@ const env = import.meta.env.VITE_OLLAMA_MODEL as string | undefined;
 /** Models that think out loud unless told not to (see ChatOptions.think). */
 export const isReasoningModel = (model: string): boolean => /^(qwen3|deepseek-r1|gpt-oss|magistral)/.test(model);
 
+/** A model the sync server runs for us (no Ollama needed): see the server's ai-proxy. */
+export const isHosted = (model: string): boolean => /^hosted(-vision)?:/.test(model);
+
+/** The hosted AI speaks the Ollama protocol under /ai on the sync server. */
+const hostedUrl = (): string => `${syncHttpUrl()}/ai`;
+
 export function chatOptions(model: string): { url: string; model: string; think?: boolean } {
+  if (isHosted(model)) return { url: hostedUrl(), model };
   return isReasoningModel(model) ? { url: OLLAMA_URL, model, think: false } : { url: OLLAMA_URL, model };
 }
 
@@ -47,9 +56,20 @@ export function saveModel(model: string): void {
 }
 
 /** Installed chat models, best first. Empty when Ollama isn't running. */
-export async function listModels(): Promise<ModelInfo[]> {
+/**
+ * The models that can answer: Ollama's on this computer when it's running, else the sync
+ * server's hosted ones (phones, the deployed site), else none.
+ */
+export async function listModels(fetchImpl: typeof fetch = globalThis.fetch): Promise<ModelInfo[]> {
+  const local = await listOllama(fetchImpl, OLLAMA_URL);
+  if (local.length > 0) return local;
+  return listOllama(fetchImpl, hostedUrl());
+}
+
+async function listOllama(fetchImpl: typeof fetch, base: string): Promise<ModelInfo[]> {
   try {
-    const response = await fetch(`${OLLAMA_URL}/api/tags`);
+    const response = await fetchImpl(`${base}/api/tags`, { signal: AbortSignal.timeout(4000) });
+    if (!response.ok) return [];
     const body = (await response.json()) as { models?: Array<{ name: string; size: number }> };
     const models = (body.models ?? []).filter((m) => !/embed/.test(m.name));
     // Over ~12 GB won't load on a typical 16 GB laptop: listed last, flagged.
@@ -64,7 +84,7 @@ export async function listModels(): Promise<ModelInfo[]> {
       .map((m) => ({
         name: m.name,
         sizeGb: Math.round((m.size / 1e9) * 10) / 10,
-        blurb: huge(m.size) ? "Needs a lot of memory" : (PREFERRED.find((p) => p.match.test(m.name))?.blurb ?? "Installed"),
+        blurb: isHosted(m.name) ? (m.name.startsWith("hosted-vision:") ? "Hosted · reads photos" : "Hosted · free, no install") : huge(m.size) ? "Needs a lot of memory" : (PREFERRED.find((p) => p.match.test(m.name))?.blurb ?? "Installed"),
       }));
   } catch {
     return [];

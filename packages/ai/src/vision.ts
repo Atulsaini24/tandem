@@ -121,4 +121,4 @@ export async function runVision(imageBase64: string, hint: string, options: Assi
 }
 
 /** Models that can see images (by family name). */
-export const isVisionModel = (name: string): boolean => /^(gemma3|llava|bakllava|llama3\.2-vision|qwen2\.5vl|qwen2\.5-vl|minicpm-v|moondream|granite3\.2-vision|mistral-small3\.1)/i.test(name);
+export const isVisionModel = (name: string): boolean => /^(hosted-vision:|gemma3|llava|bakllava|llama3\.2-vision|qwen2\.5vl|qwen2\.5-vl|minicpm-v|moondream|granite3\.2-vision|mistral-small3\.1)/i.test(name);

@@ -43,6 +43,8 @@ export interface SyncServerOptions {
   readonly host?: string;
   /** Also serve the built web app from this folder (same origin as sync). */
   readonly staticDir?: string;
+  /** Extra HTTP routes (hosted AI, ICE servers): return true when handled. */
+  readonly routes?: ReadonlyArray<(req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => boolean>;
   /** Reject ops stamped further than this in the future (protects every HLC). */
   readonly maxDriftMs?: number;
   readonly maxPayloadBytes?: number;
@@ -197,6 +199,7 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
       handleShare(req, res);
       return;
     }
+    for (const route of options.routes ?? []) if (route(req, res)) return;
     if (serveStatic) {
       void serveStatic(req, res);
       return;

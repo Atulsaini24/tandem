@@ -139,6 +139,14 @@ localhost). Across the internet, list STUN/TURN servers in `VITE_ICE_SERVERS` (a
 of `RTCIceServer`s); none are contacted by default. Photo → board needs a vision model:
 `ollama pull gemma3:4b`.
 
+**Hosted AI and calls on any network (optional).** Without Ollama, the AI and voice run
+on the sync server's hosted model: set `AI_API_KEY` (a free [Groq](https://console.groq.com)
+key works; any OpenAI-compatible provider via `AI_BASE_URL` / `AI_MODEL`). The key stays on
+the server and each visitor is rate limited. For video calls between phones on strict
+mobile networks, add a TURN relay: `TURN_CF_KEY_ID` + `TURN_CF_API_TOKEN` (Cloudflare's free
+TURN) or `TURN_URLS` / `TURN_USERNAME` / `TURN_CREDENTIAL`. The server hands browsers
+short-lived logins at `/ice`. See `.env.example`.
+
 The server compacts open documents every 15 minutes (`GC_INTERVAL_MS`, 0 turns it off).
 Each device holds a 7-day lease; a device that comes back after its lease expired is told
 to reload and its offline edits are replayed on top.

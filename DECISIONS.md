@@ -839,3 +839,27 @@ failing after you've spoken. Calls retry once with an ICE restart (networks chan
 then say a participant can't be reached, instead of "Connecting…" forever. The renderer's
 pure logic (poses, tweens, culling, grid, pen paths) moved to render-math.ts with tests.
 
+## D097 — Hosted AI through the sync server, speaking Ollama's protocol
+The AI ran only where Ollama runs, so phones and the deployed site had none. The sync
+server now offers the same two endpoints the app already calls (/api/tags, streaming
+/api/chat) under /ai, backed by any OpenAI-compatible provider (Groq's free tier by default).
+It translates messages (images become content parts), asks for JSON in words plus JSON
+mode (not every provider supports schemas), and streams the reply back as NDJSON, so every
+AI feature works unchanged. The key never reaches the browser; each visitor is rate limited
+per minute and per day, and an aborted request stops the upstream one. The browser uses
+local Ollama when it answers, else the hosted model, chosen by the model name ("hosted:").
+
+## D098 — TURN logins come from the server at runtime
+Some mobile networks block every direct path, so calls between those phones need a relay.
+A TURN login can't be baked into a public web app, so GET /ice returns STUN plus TURN:
+short-lived logins generated through Cloudflare's TURN API (cached for an hour) or a fixed
+TURN service from the environment, and STUN alone when neither is set or the API fails.
+
+## D099 — Media and AI are tested end to end
+Browser tests now hold a real two-person video call (Chrome's fake camera and microphone)
+and check each side plays the other's video and that leaving ends it; render the 3D
+template and check WebGL is alive and something is drawn; and run a voice command through
+the server's hosted AI against a fake provider, with no Ollama, ending in notes on the
+board. Unit tests cover voice and meeting parsing, 3D spec validation (every preset),
+the AI proxy's translation and rate limits, ICE loading and Cloudflare TURN caching.
+
