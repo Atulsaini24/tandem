@@ -38,6 +38,11 @@ export interface SyncServerOptions {
   readonly bus?: Bus;
   /** When set, every HELLO must carry a valid token (see auth.ts). */
   readonly authSecret?: string;
+  /**
+   * Accounts (see accounts.ts): decides each connection's role from its signed-in user and
+   * the board's access rules. A valid signed token, when one is sent, still wins.
+   */
+  readonly authorize?: (docId: string, req: import("node:http").IncomingMessage) => Promise<{ readonly role: Role; readonly userId?: string } | { readonly denied: string }>;
   readonly limits?: RateLimits;
   readonly port?: number;
   readonly host?: string;
@@ -88,6 +93,8 @@ export interface SyncServer {
   readonly stats: SyncStats;
   /** Number of active rooms currently loaded in memory. */
   roomCount(): number;
+  /** Re-check everyone on `docId` after its access rules changed (accounts). */
+  refreshAccess(docId: string): void;
   /** Run causal-stability GC for `docId` across active device leases. */
   runGc(docId: string): Promise<GcRunResult>;
   /** Ordering diagnostics summed over rooms: deltas that arrived out of order, gaps filled from the store. */
@@ -105,6 +112,10 @@ class Connection implements RoomClient {
   room: Room | undefined;
   clientId = "";
   role: Role = "editor";
+  /** Signed-in user, when accounts are on and this browser has a session. */
+  userId: string | undefined;
+  /** While the HELLO's access check runs, later messages wait here (in order). */
+  gate: Promise<void> | undefined;
   presence: Uint8Array | undefined;
   readonly pushes: TokenBucket;
   readonly presenceBucket: TokenBucket;
@@ -117,6 +128,7 @@ class Connection implements RoomClient {
   constructor(
     readonly socket: WebSocket,
     limits: RateLimits,
+    readonly req?: import("node:http").IncomingMessage,
   ) {
     this.pushes = new TokenBucket(limits.pushesPerSec, limits.pushBurst);
     this.presenceBucket = new TokenBucket(limits.presencePerSec, limits.presencePerSec);
@@ -153,7 +165,7 @@ function toBytes(data: RawData): Uint8Array {
 }
 
 export async function startSyncServer(options: SyncServerOptions): Promise<SyncServer> {
-  const { store, bus, authSecret } = options;
+  const { store, bus, authSecret, authorize } = options;
   const limits = options.limits ?? DEFAULT_LIMITS;
   const maxDriftMs = options.maxDriftMs ?? 60_000;
   const now = options.now ?? Date.now;
@@ -358,14 +370,34 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
     if (message.version !== PROTOCOL_VERSION) return conn.reject(`unsupported protocol version ${message.version}`);
     if (!ID_PATTERN.test(message.docId)) return conn.reject("invalid document id");
     if (!ID_PATTERN.test(message.clientId)) return conn.reject("invalid client id");
-    if (authSecret) {
+    if (authSecret && (message.token || !authorize)) {
       const claims = verifyToken(authSecret, message.token, message.docId, now());
       if (typeof claims === "string") {
         stats.unauthorized += 1;
         return conn.reject(`unauthorized: ${claims}`);
       }
       conn.role = claims.role;
+    } else if (authorize && conn.req) {
+      const req = conn.req;
+      conn.gate = authorize(message.docId, req).then(
+        (result) => {
+          if ("denied" in result) {
+            stats.unauthorized += 1;
+            return conn.reject(result.denied);
+          }
+          conn.role = result.role;
+          conn.userId = result.userId;
+          join(conn, message);
+        },
+        () => conn.reject("couldn't check access: try again"),
+      );
+      return;
     }
+    join(conn, message);
+  }
+
+  function join(conn: Connection, message: Extract<ClientMessage, { type: "hello" }>): void {
+    if (conn.socket.readyState !== conn.socket.OPEN) return;
     const room = roomFor(message.docId);
     conn.room = room;
     conn.clientId = message.clientId;
@@ -759,9 +791,9 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
     });
   }
 
-  wss.on("connection", (socket) => {
+  wss.on("connection", (socket, req) => {
     stats.connections += 1;
-    const conn = new Connection(socket, limits);
+    const conn = new Connection(socket, limits, req);
     socket.on("message", (data, isBinary) => {
       if (!isBinary) return conn.reject("binary frames only");
       let message: ClientMessage;
@@ -771,15 +803,50 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
         stats.rejected += 1;
         return conn.reject("malformed message");
       }
+      // Messages that arrive while the HELLO's access check runs keep their order.
+      if (conn.gate) {
+        conn.gate = conn.gate.then(() => dispatch(conn, message));
+        return;
+      }
+      dispatch(conn, message);
+    });
+    socket.on("close", () => leave(conn));
+    socket.on("error", () => socket.terminate());
+  });
+
+  function dispatch(conn: Connection, message: ClientMessage): void {
+    if (conn.socket.readyState !== conn.socket.OPEN) return;
+    {
       if (message.type === "hello") hello(conn, message);
       else if (message.type === "push") push(conn, message);
       else if (message.type === "history") history(conn, message);
       else if (message.type === "signal") signal(conn, message.to, message.payload);
       else presence(conn, message.payload);
-    });
-    socket.on("close", () => leave(conn));
-    socket.on("error", () => socket.terminate());
-  });
+    }
+  }
+
+  /**
+   * After a board's access rules change: anyone who may no longer open it is turned away,
+   * and anyone whose role changed is asked to reconnect (and gets the new role on HELLO).
+   */
+  function refreshAccess(docId: string): void {
+    const room = rooms.get(docId);
+    if (!room || !authorize) return;
+    for (const client of room.clients) {
+      const conn = client as Connection;
+      if (!conn.req) continue;
+      void authorize(docId, conn.req).then(
+        (result) => {
+          if ("denied" in result) conn.reject(result.denied);
+          else if (result.role !== conn.role) {
+            conn.send({ type: "error", fatal: false, message: "your access to this board changed" });
+            conn.socket.close(4401, "access changed");
+          }
+        },
+        () => {},
+      );
+    }
+  }
 
   // No host by default: Node then listens on "::" (dual-stack), so both 127.0.0.1 and
   // ::1 work. Browsers resolve "localhost" to ::1 first; binding 0.0.0.0 broke that.
@@ -794,6 +861,7 @@ export async function startSyncServer(options: SyncServerOptions): Promise<SyncS
     port,
     stats,
     roomCount: () => rooms.size,
+    refreshAccess,
     runGc,
     ordering: () =>
       [...rooms.values()].reduce(
