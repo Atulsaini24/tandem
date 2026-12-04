@@ -7,10 +7,16 @@ import { useEffect, useRef, useState } from "react";
  * data-saving connections. English subtitles are in the picture; Hindi is a track.
  */
 const BASE = "/demo/tandem-demo";
-export const DEMO_SRC = `${BASE}.mp4`;
+/**
+ * The video files themselves (MP4/WebM, ~120 MB) live on a CDN bucket, not in git:
+ * VITE_DEMO_MEDIA_URL (apps/web/.env.production). The poster, subtitles and chapters are
+ * small and stay here, same-origin. Without the variable, videos come from /demo too.
+ */
+const MEDIA = `${((import.meta.env.VITE_DEMO_MEDIA_URL as string | undefined) ?? "").replace(/\/$/, "") || "/demo"}/tandem-demo`;
+export const DEMO_SRC = `${MEDIA}.mp4`;
 export const DEMO_POSTER = `${BASE}.jpg`;
-export const DEMO_LOOP = `${BASE}-loop.mp4`;
-export const DEMO_TEASER = "/demo/tandem-teaser.mp4";
+export const DEMO_LOOP = `${MEDIA}-loop.mp4`;
+export const DEMO_TEASER = DEMO_SRC.replace(/tandem-demo\.mp4$/, "tandem-teaser.mp4");
 export const DEMO_LENGTH = "2:09";
 
 type Chapter = { title: string; t: number };
@@ -29,10 +35,10 @@ function savingData(): boolean {
 function Sources() {
   const [small] = useState(wantsSmall);
   return small ? (
-    <source src={`${BASE}-720.mp4`} type="video/mp4" />
+    <source src={`${MEDIA}-720.mp4`} type="video/mp4" />
   ) : (
     <>
-      <source src={`${BASE}.webm`} type="video/webm" />
+      <source src={`${MEDIA}.webm`} type="video/webm" />
       <source src={DEMO_SRC} type="video/mp4" />
     </>
   );
