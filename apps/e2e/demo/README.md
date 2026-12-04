@@ -5,6 +5,13 @@ can be remade whenever the app changes. Nothing is mocked except the microphone 
 webcams. The voice command's words are shown on screen and sent to the real AI. The
 cameras are drawn avatars.
 
+The video files are written to `apps/web/public/demo/` but are **not committed** (they're
+gitignored). After a rebuild, upload `tandem-demo.mp4`, `tandem-demo-720.mp4`,
+`tandem-demo-loop.mp4` and `tandem-teaser.mp4` to Cloudinary under the same names (replacing
+the old ones); the site loads them from there (`MEDIA_HOST` in `DemoVideo.tsx`). The
+poster, Hindi subtitles and chapters are small and are committed. The WebM copy is no
+longer used.
+
 | Step | Script | Makes |
 |---|---|---|
 | 1. Narration | `voice.py` | One mp3 per scene, with word timings, using Microsoft's neural voices via `edge-tts`. The text is in `script.json`. |

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("the landing page plays the demo video, streamed in ranges", async ({ page, request }) => {
+test("the landing page plays the demo video from the CDN", async ({ page, request }) => {
   await page.goto("/");
   // The hero's button opens it full screen; Esc closes it.
   await page.getByRole("button", { name: "Watch the video" }).click();
@@ -26,14 +26,11 @@ test("the landing page plays the demo video, streamed in ranges", async ({ page,
   const vtt = await request.get("/demo/tandem-demo.hi.vtt");
   expect(vtt.headers()["content-type"]).toContain("text/vtt");
   expect(await vtt.text()).toMatch(/^WEBVTT/);
-  for (const [file, type] of [["tandem-demo.webm", "video/webm"], ["tandem-demo-720.mp4", "video/mp4"], ["tandem-demo-loop.mp4", "video/mp4"], ["tandem-teaser.mp4", "video/mp4"]]) {
-    const head = await request.get(`/demo/${file}`, { headers: { range: "bytes=0-15" } });
-    expect(head.status(), file).toBe(206);
-    expect(head.headers()["content-type"]).toBe(type);
-  }
+  // The videos stream from the CDN (they're not in git); the page points at it.
+  await expect(section.locator("source")).toHaveAttribute("src", /^https:\/\/res\.cloudinary\.com\/.+\/tandem-demo(-720)?\.mp4$/);
 
-  const part = await request.get("/demo/tandem-demo.mp4", { headers: { range: "bytes=0-1023" } });
-  expect(part.status()).toBe(206);
-  expect(part.headers()["content-type"]).toBe("video/mp4");
-  expect((await part.body()).length).toBe(1024);
+  // The poster stays with the app, same-origin.
+  const poster = await request.get("/demo/tandem-demo.jpg");
+  expect(poster.status()).toBe(200);
+  expect(poster.headers()["content-type"]).toBe("image/jpeg");
 });

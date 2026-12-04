@@ -8,11 +8,12 @@ import { useEffect, useRef, useState } from "react";
  */
 const BASE = "/demo/tandem-demo";
 /**
- * The video files themselves (MP4/WebM, ~120 MB) live on a CDN bucket, not in git:
- * VITE_DEMO_MEDIA_URL (apps/web/.env.production). The poster, subtitles and chapters are
- * small and stay here, same-origin. Without the variable, videos come from /demo too.
+ * The video files themselves (~77 MB of MP4) live on Cloudinary's CDN, not in git; the
+ * poster, subtitles and chapters are small and stay here, same-origin. Set
+ * VITE_DEMO_MEDIA_URL to serve them from somewhere else (e.g. "/demo" for local files).
  */
-const MEDIA = `${((import.meta.env.VITE_DEMO_MEDIA_URL as string | undefined) ?? "").replace(/\/$/, "") || "/demo"}/tandem-demo`;
+const MEDIA_HOST = "https://res.cloudinary.com/tullab0s/video/upload";
+const MEDIA = `${((import.meta.env.VITE_DEMO_MEDIA_URL as string | undefined) ?? "").replace(/\/$/, "") || MEDIA_HOST}/tandem-demo`;
 export const DEMO_SRC = `${MEDIA}.mp4`;
 export const DEMO_POSTER = `${BASE}.jpg`;
 export const DEMO_LOOP = `${MEDIA}-loop.mp4`;
@@ -34,14 +35,7 @@ function savingData(): boolean {
 
 function Sources() {
   const [small] = useState(wantsSmall);
-  return small ? (
-    <source src={`${MEDIA}-720.mp4`} type="video/mp4" />
-  ) : (
-    <>
-      <source src={`${MEDIA}.webm`} type="video/webm" />
-      <source src={DEMO_SRC} type="video/mp4" />
-    </>
-  );
+  return <source src={small ? `${MEDIA}-720.mp4` : DEMO_SRC} type="video/mp4" />;
 }
 
 function HindiTrack() {
