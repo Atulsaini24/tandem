@@ -24,3 +24,25 @@ services:
         sync: false
       - key: TURN_CF_API_TOKEN
         sync: false
+      # Optional accounts (Better Auth, stored in the same Neon database). Without
+      # BETTER_AUTH_SECRET the app stays guest-only, exactly as before. Each sign-in method
+      # turns on when its keys are set. OAuth callbacks:
+      #   https://tandem-sg.onrender.com/api/auth/callback/google
+      #   https://tandem-sg.onrender.com/api/auth/callback/github
+      - key: BETTER_AUTH_SECRET
+        sync: false
+      - key: BETTER_AUTH_URL
+        value: https://tandem-sg.onrender.com
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      # Password-reset emails (a free Resend key and a sender on a domain you verified there).
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false

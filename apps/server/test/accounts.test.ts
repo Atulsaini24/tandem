@@ -132,7 +132,8 @@ describe("accounts", () => {
     expect((await api(base, "/api/boards/plan/members", ann, "POST", { email: "nobody@example.com" })).status).toBe(404);
 
     // Removing Bob turns his open connection away at once.
-    const bobId = ((await api(base, "/api/boards/plan/access", ann)).json.members as Array<{ id: string }>)[0]!.id;
+    const [bobMember] = (await api(base, "/api/boards/plan/access", ann)).json.members as Array<{ id: string }>;
+    const bobId = bobMember?.id ?? "";
     expect((await api(base, `/api/boards/plan/members/${bobId}`, ann, "DELETE")).status).toBe(200);
     await until(() => viewer.last()?.error !== undefined, "removed viewer refused");
   });

@@ -89,6 +89,7 @@ async function sendResetEmail(resend: NonNullable<AccountsConfig["resend"]>, to:
 
 export async function createAccounts(config: AccountsConfig): Promise<Accounts> {
   const pool = config.databaseUrl ? new pg.Pool({ connectionString: config.databaseUrl, max: 4 }) : undefined;
+  const resend = config.resend;
   const options: BetterAuthOptions = {
     appName: "Tandem",
     secret: config.secret,
@@ -98,7 +99,7 @@ export async function createAccounts(config: AccountsConfig): Promise<Accounts> 
       enabled: true,
       minPasswordLength: 8,
       revokeSessionsOnPasswordReset: true,
-      ...(config.resend ? { sendResetPassword: ({ user, url }: { user: { email: string }; url: string }) => sendResetEmail(config.resend!, user.email, url) } : {}),
+      ...(resend ? { sendResetPassword: ({ user, url }: { user: { email: string }; url: string }) => sendResetEmail(resend, user.email, url) } : {}),
     },
     socialProviders: {
       ...(config.google ? { google: { ...config.google, prompt: "select_account" as const } } : {}),
